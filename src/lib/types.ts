@@ -38,6 +38,7 @@ export interface Exercise {
   instructions?: string[]
   tips?: string
   notes?: string
+  user_notes?: string // personal notes written by the user, never set by the LLM
   gif_url?: string
   description?: string
   muscle_groups?: string[]

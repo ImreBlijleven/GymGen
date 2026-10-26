@@ -19,6 +19,7 @@ import {
   arrayMove,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import ExerciseNotes from '@/components/ExerciseNotes'
 
 function exerciseKey(e: Exercise, i: number) {
   return `${e.name}-${i}`
@@ -31,11 +32,13 @@ interface SortableExerciseProps {
   swapping: boolean
   anyBusy: boolean
   isCurrent?: boolean
+  notesOpen: boolean
   onSwap: () => void
   onRemove: () => void
+  onToggleNotes: () => void
 }
 
-function SortableExercise({ id, index, exercise, swapping, anyBusy, isCurrent, onSwap, onRemove }: SortableExerciseProps) {
+function SortableExercise({ id, index, exercise, swapping, anyBusy, isCurrent, notesOpen, onSwap, onRemove, onToggleNotes }: SortableExerciseProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
 
   const style = {
@@ -81,7 +84,22 @@ function SortableExercise({ id, index, exercise, swapping, anyBusy, isCurrent, o
             <span className="ml-2 capitalize opacity-70">{exercise.equipment}</span>
           )}
         </p>
+        {exercise.user_notes && !notesOpen && (
+          <p className="text-amber-300/80 text-xs mt-1 truncate">📝 {exercise.user_notes}</p>
+        )}
       </div>
+
+      {/* Notes */}
+      <button
+        onClick={onToggleNotes}
+        className={`shrink-0 p-1 transition-colors ${notesOpen || exercise.user_notes ? 'text-amber-400' : 'text-[var(--muted)] hover:text-white'}`}
+        aria-label={exercise.user_notes ? 'Edit note' : 'Add note'}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
+      </button>
 
       {/* Swap */}
       <button
@@ -193,6 +211,7 @@ export default function WorkoutOverviewPage({ params }: { params: Promise<{ id: 
   const [adding, setAdding] = useState<number | null>(null) // index to insert before (exercises.length = append)
   const [addingLoading, setAddingLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [notesOpen, setNotesOpen] = useState<string | null>(null) // key of the exercise whose note editor is open
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -358,9 +377,27 @@ export default function WorkoutOverviewPage({ params }: { params: Promise<{ id: 
                   swapping={swapping === i}
                   anyBusy={anyBusy}
                   isCurrent={i === resumeIndex && resumeIndex > 0}
+                  notesOpen={notesOpen === keys[i]}
                   onSwap={() => swapExercise(i)}
                   onRemove={() => removeExercise(i)}
+                  onToggleNotes={() => setNotesOpen(open => open === keys[i] ? null : keys[i])}
                 />
+                {notesOpen === keys[i] && (
+                  <div className="mt-2">
+                    <ExerciseNotes
+                      workoutId={id}
+                      exerciseIndex={i}
+                      value={exercise.user_notes}
+                      startEditing
+                      onClose={() => setNotesOpen(null)}
+                      onSaved={notes => setExercises(prev => {
+                        const u = [...prev]
+                        u[i] = { ...u[i], user_notes: notes }
+                        return u
+                      })}
+                    />
+                  </div>
+                )}
                 {/* Add after this exercise */}
                 <AddRow
                   insertIndex={i + 1}

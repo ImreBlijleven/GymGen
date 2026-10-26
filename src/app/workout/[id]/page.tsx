@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback, use } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import type { Workout, Exercise } from '@/lib/types'
 import { findGif } from '@/lib/exerciseGifs'
+import ExerciseNotes from '@/components/ExerciseNotes'
 
 interface ExerciseEnriched {
   gifUrl: string | null
@@ -185,6 +186,20 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
             <p className="text-amber-300 text-sm">💡 {exercise.tips}</p>
           </div>
         )}
+
+        {/* Personal notes */}
+        <ExerciseNotes
+          key={currentIndex}
+          workoutId={id}
+          exerciseIndex={currentIndex}
+          value={exercise.user_notes}
+          onSaved={notes => setWorkout(w => {
+            if (!w) return w
+            const updated = [...w.plan.exercises]
+            updated[currentIndex] = { ...updated[currentIndex], user_notes: notes }
+            return { ...w, plan: { ...w.plan, exercises: updated } }
+          })}
+        />
 
       </div>
 
