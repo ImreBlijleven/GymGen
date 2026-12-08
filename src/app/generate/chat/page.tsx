@@ -1,8 +1,18 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import BackButton from '@/components/BackButton'
+import { Button, ErrorNote, GeneratingScreen } from '@/components/ui'
+import { generateAndStore, errorMessage, modKeyLabel } from '@/lib/client'
+
+const MAX_LENGTH = 500 // matches the server limit in /api/generate
+
+const EXAMPLES = [
+  'Something quick for my upper body, I only have 20 minutes',
+  'A challenging leg day with no equipment',
+  'Light full body workout to recover from yesterday',
+]
 
 export default function ChatPage() {
   const router = useRouter()
@@ -10,86 +20,66 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const [mod, setMod] = useState('Ctrl')
+  useEffect(() => { queueMicrotask(() => setMod(modKeyLabel())) }, [])
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
+  async function submit() {
     if (!message.trim()) return
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch('/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'chat', message }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
-
-      const saveRes = await fetch('/api/workouts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: data.plan, source: 'chat' }),
-      })
-      const saved = await saveRes.json()
-      router.push(`/workout/${saved.workout.id}/overview`)
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Something went wrong')
+      const id = await generateAndStore({ mode: 'chat', message }, 'chat')
+      router.push(`/workout/${id}/overview`)
+    } catch (e) {
+      setError(errorMessage(e))
       setLoading(false)
     }
   }
 
-  const examples = [
-    'Something quick for my upper body, I only have 20 minutes',
-    'A challenging leg day with no equipment',
-    'Light full body workout to recover from yesterday',
-  ]
+  if (loading) return <GeneratingScreen title="Building your workout" />
 
-  if (loading) {
-    return (
-      <div className="flex-1 flex flex-col items-center justify-center gap-4">
-        <div className="w-10 h-10 rounded-full border-2 border-amber-500 border-t-transparent animate-spin" />
-        <p className="text-[var(--muted)]">Building your workout…</p>
-      </div>
-    )
-  }
+  const remaining = MAX_LENGTH - message.length
 
   return (
-    <main className="flex-1 flex flex-col max-w-lg mx-auto w-full px-4 py-6">
-      <BackButton />
-      <h2 className="text-2xl font-bold text-white mb-2">What kind of workout?</h2>
-      <p className="text-[var(--muted)] mb-6 text-sm">Describe it in your own words</p>
+    <main className="flex-1 flex flex-col max-w-lg mx-auto w-full px-4 pt-4 pb-safe">
+      <BackButton href="/" />
+      <h1 className="font-display text-4xl font-extrabold uppercase leading-none tracking-wide text-fg mb-2">What kind of workout?</h1>
+      <p className="text-muted mb-6 text-sm">Describe it in your own words, or start from an example.</p>
 
-      {error && <p className="text-red-400 text-sm mb-4">{error}</p>}
+      {error && <ErrorNote message={error} onRetry={submit} />}
 
       <div className="flex flex-col gap-2 mb-6">
-        {examples.map(ex => (
+        {EXAMPLES.map(ex => (
           <button
             key={ex}
-            onClick={() => setMessage(ex)}
-            className="text-left text-sm text-[var(--muted)] hover:text-white px-4 py-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:border-amber-500/30 transition-all"
+            type="button"
+            onClick={() => { setMessage(ex); textareaRef.current?.focus() }}
+            className="text-left text-sm text-fg/85 hover:text-fg px-4 py-3 min-h-12 rounded-xl bg-surface border border-line hover:border-accent/40 transition-colors"
           >
             &ldquo;{ex}&rdquo;
           </button>
         ))}
       </div>
 
-      <form onSubmit={handleSubmit} className="flex flex-col gap-3 mt-auto">
+      <form onSubmit={e => { e.preventDefault(); submit() }} className="flex flex-col gap-2 mt-auto">
+        <label htmlFor="chat-message" className="text-sm text-muted">Your workout</label>
         <textarea
+          id="chat-message"
           ref={textareaRef}
           value={message}
-          onChange={e => setMessage(e.target.value)}
+          onChange={e => setMessage(e.target.value.slice(0, MAX_LENGTH))}
           placeholder="E.g. 30 minute push day at home…"
           rows={3}
-          className="w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl px-4 py-3 text-white placeholder:text-[var(--muted)] focus:outline-none focus:border-amber-500 resize-none transition-colors"
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSubmit(e) } }}
+          aria-describedby="chat-count"
+          className="w-full bg-surface border border-line-strong rounded-xl px-4 py-3 text-fg placeholder:text-muted focus:border-accent resize-none transition-colors"
+          onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() } }}
         />
-        <button
-          type="submit"
-          disabled={!message.trim()}
-          className="bg-amber-500 hover:bg-amber-400 disabled:opacity-30 text-black font-semibold rounded-xl py-3 transition-colors"
-        >
-          Generate Workout →
-        </button>
+        <p id="chat-count" className="text-xs text-muted flex justify-between gap-2">
+          {/* Shortcut hint only where a keyboard is likely (fine pointer) */}
+          <span className="hidden [@media(pointer:fine)]:inline"><kbd className="font-sans">{mod}</kbd> + <kbd className="font-sans">Enter</kbd> to generate</span>
+          <span className={`ml-auto tabular ${remaining < 50 ? 'text-accent' : ''}`}>{remaining} characters left</span>
+        </p>
+        <Button type="submit" disabled={!message.trim()} className="w-full" aria-keyshortcuts="Control+Enter Meta+Enter" title={`${mod}+Enter`}>Generate Workout</Button>
       </form>
     </main>
   )

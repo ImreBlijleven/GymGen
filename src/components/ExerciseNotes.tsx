@@ -1,5 +1,6 @@
 'use client'
 
+import { modKeyLabel } from '@/lib/client'
 import { useEffect, useRef, useState } from 'react'
 
 interface ExerciseNotesProps {
@@ -52,9 +53,10 @@ export default function ExerciseNotes({ workoutId, exerciseIndex, value, onSaved
 
   if (editing) {
     return (
-      <div className="bg-[var(--surface)] border border-amber-500/40 rounded-2xl p-4">
-        <p className="text-xs text-[var(--muted)] uppercase tracking-wide font-medium mb-2">My notes</p>
+      <div className="bg-surface border border-accent/40 rounded-2xl p-4">
+        <label htmlFor={`notes-${exerciseIndex}`} className="block text-sm font-semibold text-fg mb-2">My notes</label>
         <textarea
+          id={`notes-${exerciseIndex}`}
           ref={textareaRef}
           value={draft}
           onChange={e => setDraft(e.target.value)}
@@ -65,21 +67,23 @@ export default function ExerciseNotes({ workoutId, exerciseIndex, value, onSaved
           maxLength={2000}
           rows={3}
           placeholder="e.g. seat height 4, use 20 kg next time, keep elbows tucked…"
-          className="w-full bg-transparent text-white text-sm leading-snug placeholder:text-[var(--muted)] focus:outline-none resize-none"
+          className="w-full bg-transparent text-fg text-sm leading-snug placeholder:text-muted resize-none"
         />
-        <div className="flex items-center justify-end gap-3 mt-2">
-          {status === 'error' && <span className="text-xs text-red-400 mr-auto">Couldn&apos;t save, try again</span>}
+        <div className="flex items-center justify-end gap-1 mt-2 -mr-2 -mb-2">
+          {status === 'error'
+            ? <span role="alert" className="text-sm text-danger mr-auto">Couldn&apos;t save, try again</span>
+            : <span className="hidden [@media(pointer:fine)]:inline text-xs text-muted mr-auto">{modKeyLabel()}+Enter saves · Esc cancels</span>}
           <button
             onClick={() => { setDraft(value ?? ''); setStatus('idle'); close() }}
             disabled={status === 'saving'}
-            className="text-xs text-[var(--muted)] hover:text-white disabled:opacity-40"
+            className="min-h-12 sm:min-h-11 px-3 text-sm text-muted hover:text-fg disabled:opacity-40"
           >
             Cancel
           </button>
           <button
             onClick={save}
             disabled={status === 'saving'}
-            className="text-xs text-amber-400 hover:text-amber-300 font-medium disabled:opacity-40"
+            className="min-h-12 sm:min-h-11 px-3 text-sm text-accent hover:text-accent-hover font-semibold disabled:opacity-40"
           >
             {status === 'saving' ? 'Saving…' : 'Save'}
           </button>
@@ -92,13 +96,13 @@ export default function ExerciseNotes({ workoutId, exerciseIndex, value, onSaved
     return (
       <button
         onClick={() => setEditing(true)}
-        className="w-full text-left bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 hover:border-amber-500/40 transition-colors"
+        className="w-full text-left bg-surface border border-line rounded-2xl p-4 hover:border-accent/40 transition-colors"
       >
         <div className="flex items-center justify-between mb-2">
-          <p className="text-xs text-[var(--muted)] uppercase tracking-wide font-medium">My notes</p>
-          <span className="text-xs text-[var(--muted)]">Edit</span>
+          <p className="text-sm font-semibold text-fg">My notes</p>
+          <span className="text-sm text-accent">Edit</span>
         </div>
-        <p className="text-white text-sm leading-snug whitespace-pre-wrap">{value}</p>
+        <p className="text-fg text-sm leading-snug whitespace-pre-wrap">{value}</p>
       </button>
     )
   }
@@ -106,7 +110,7 @@ export default function ExerciseNotes({ workoutId, exerciseIndex, value, onSaved
   return (
     <button
       onClick={() => setEditing(true)}
-      className="w-full text-left border border-dashed border-[var(--border)] rounded-2xl px-4 py-3 text-sm text-[var(--muted)] hover:text-white hover:border-amber-500/40 transition-colors"
+      className="w-full min-h-12 text-left border border-dashed border-line-strong rounded-2xl px-4 py-3 text-sm text-muted hover:text-fg hover:border-accent/40 transition-colors"
     >
       + Add a note
     </button>

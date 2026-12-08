@@ -30,9 +30,19 @@ export async function POST(request: NextRequest) {
   const body = await request.json()
   const { plan, source } = body
 
+  // Idempotency: the client's key becomes the row id, so a retried request returns the
+  // workout it already created instead of inserting a duplicate.
+  const key = request.headers.get('Idempotency-Key')
+  const id = key && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key) ? key : undefined
+  if (id) {
+    const { data: existing } = await supabase.from('workouts').select('*').eq('id', id).eq('user_id', user.id).maybeSingle()
+    if (existing) return NextResponse.json({ workout: existing }, { status: 200 })
+  }
+
   const { data, error } = await supabase
     .from('workouts')
     .insert({
+      ...(id ? { id } : {}),
       user_id: user.id,
       title: plan.title,
       source,
