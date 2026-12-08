@@ -1,8 +1,13 @@
 'use client'
 
-import { useEffect, useState, useRef } from 'react'
+import { useCallback, useEffect, useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
+import { Bookmark, Pencil, Trash2, Play, Shuffle } from 'lucide-react'
 import BackButton from '@/components/BackButton'
+import { Button, IconButton, PageSpinner, Spinner, ErrorNote } from '@/components/ui'
+import { useToast } from '@/components/Toaster'
+import { api, errorMessage, formatDate, generateAndStore } from '@/lib/client'
 import type { Workout } from '@/lib/types'
 
 interface SavedEntry {
@@ -10,188 +15,170 @@ interface SavedEntry {
   name: string
   pinned: boolean
   created_at: string
-  workout: Workout
+  workout: Workout | null
 }
 
 export default function SavedPage() {
   const router = useRouter()
-  const [saved, setSaved] = useState<SavedEntry[]>([])
-  const [loading, setLoading] = useState(true)
+  const toast = useToast()
+  const [saved, setSaved] = useState<SavedEntry[] | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [generating, setGenerating] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const editRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
-    load()
+  const load = useCallback(() => {
+    api<{ saved: SavedEntry[] }>('/api/saved')
+      .then(d => setSaved(d.saved ?? []))
+      .catch(e => setLoadError(errorMessage(e)))
   }, [])
 
+  useEffect(() => { load() }, [load])
+
   useEffect(() => {
-    if (editingId) editRef.current?.focus()
+    if (editingId) editRef.current?.select()
   }, [editingId])
 
-  async function load() {
-    const res = await fetch('/api/saved')
-    const data = await res.json()
-    setSaved(data.saved ?? [])
-    setLoading(false)
-  }
-
-  function startEdit(entry: SavedEntry) {
-    setEditingId(entry.id)
-    setEditName(entry.name)
-  }
-
-  async function confirmRename(id: string) {
-    if (!editName.trim()) { setEditingId(null); return }
-    await fetch(`/api/saved/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: editName.trim() }),
-    })
-    setSaved(prev => prev.map(s => s.id === id ? { ...s, name: editName.trim() } : s))
+  async function confirmRename(entry: SavedEntry) {
+    const name = editName.trim()
     setEditingId(null)
+    if (!name || name === entry.name) return
+    setSaved(prev => prev!.map(s => (s.id === entry.id ? { ...s, name } : s)))
+    try {
+      await api(`/api/saved/${entry.id}`, { method: 'PATCH', json: { name } })
+    } catch (e) {
+      setSaved(prev => prev!.map(s => (s.id === entry.id ? { ...s, name: entry.name } : s)))
+      toast.show(`Name not saved. ${errorMessage(e)}`, { tone: 'error' })
+    }
   }
 
   async function deleteSaved(id: string) {
-    await fetch(`/api/saved/${id}`, { method: 'DELETE' })
-    setSaved(prev => prev.filter(s => s.id !== id))
-    setConfirmDelete(null)
+    try {
+      await api(`/api/saved/${id}`, { method: 'DELETE' })
+      setSaved(prev => prev!.filter(s => s.id !== id))
+      toast.show('Removed from your library')
+    } catch (e) {
+      toast.show(`Couldn’t remove it. ${errorMessage(e)}`, { tone: 'error' })
+    } finally {
+      setConfirmDelete(null)
+    }
   }
 
   async function requestVariation(workoutId: string, savedId: string) {
     setGenerating(savedId)
     try {
-      const res = await fetch('/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'saved', workout_id: workoutId, variation: true }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
-
-      const saveRes = await fetch('/api/workouts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: data.plan, source: 'saved' }),
-      })
-      const saved = await saveRes.json()
-      router.push(`/workout/${saved.workout.id}/overview`)
-    } catch {
+      const id = await generateAndStore({ mode: 'saved', workout_id: workoutId, variation: true }, 'saved')
+      router.push(`/workout/${id}/overview`)
+    } catch (e) {
       setGenerating(null)
+      toast.show(`Couldn’t make a variation. ${errorMessage(e)}`, { tone: 'error' })
     }
   }
 
-  if (loading) {
+  if (loadError) {
     return (
-      <div className="flex-1 flex items-center justify-center">
-        <div className="w-8 h-8 rounded-full border-2 border-amber-500 border-t-transparent animate-spin" />
-      </div>
+      <main className="flex-1 flex flex-col max-w-lg mx-auto w-full px-4 pt-4">
+        <BackButton href="/" label="Home" />
+        <h1 className="font-display text-4xl font-extrabold uppercase text-fg mb-4">Saved workouts</h1>
+        <ErrorNote message={loadError} onRetry={() => { setLoadError(null); load() }} />
+      </main>
     )
   }
 
+  if (!saved) return <PageSpinner />
+
   return (
-    <main className="flex-1 flex flex-col max-w-lg mx-auto w-full px-4 py-6">
-      <BackButton href="/" />
-      <h2 className="text-2xl font-bold text-white mb-6">Saved Workouts</h2>
+    <main className="flex-1 flex flex-col max-w-lg mx-auto w-full px-4 pt-4 pb-safe">
+      <BackButton href="/" label="Home" />
+      <h1 className="font-display text-4xl font-extrabold uppercase leading-none tracking-wide text-fg mb-6">Saved workouts</h1>
 
       {saved.length === 0 ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center">
-          <span className="text-4xl">📋</span>
-          <p className="text-white font-medium">No saved workouts yet</p>
-          <p className="text-[var(--muted)] text-sm">
-            Generate a workout and tap <strong>Save</strong> during the session to keep it here.
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center pb-16">
+          <span className="w-14 h-14 rounded-2xl bg-accent/12 text-accent inline-flex items-center justify-center">
+            <Bookmark size={26} aria-hidden />
+          </span>
+          <p className="text-fg font-medium">No saved workouts yet</p>
+          <p className="text-muted text-sm max-w-xs">
+            During a workout, tap the bookmark at the top to keep it here.
           </p>
+          <Link href="/" className="mt-2"><Button variant="secondary">Generate a workout</Button></Link>
         </div>
       ) : (
-        <div className="flex flex-col gap-4">
-          {saved.map(entry => (
-            <div key={entry.id} className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4">
+        <ul className="flex flex-col gap-3">
+          {saved.map(entry => {
+            const w = entry.workout
+            const titleId = `saved-${entry.id}`
+            return (
+              <li key={entry.id} aria-labelledby={titleId} className="bg-surface border border-line rounded-2xl p-4">
+                <div className="flex items-start gap-1 -mr-2 -mt-1">
+                  {editingId === entry.id ? (
+                    <form className="flex-1 min-w-0 py-1" onSubmit={e => { e.preventDefault(); confirmRename(entry) }}>
+                      <label htmlFor={`rename-${entry.id}`} className="sr-only">Workout name</label>
+                      <input
+                        id={`rename-${entry.id}`}
+                        ref={editRef}
+                        value={editName}
+                        onChange={e => setEditName(e.target.value)}
+                        onBlur={() => confirmRename(entry)}
+                        onKeyDown={e => { if (e.key === 'Escape') setEditingId(null) }}
+                        className="w-full bg-surface-2 border border-accent rounded-lg px-3 py-2 text-fg"
+                      />
+                    </form>
+                  ) : (
+                    <h2 id={titleId} className="flex-1 min-w-0 pt-2.5 font-semibold text-fg leading-snug">{entry.name}</h2>
+                  )}
+                  {editingId !== entry.id && confirmDelete !== entry.id && (
+                    <>
+                      <IconButton label={`Rename ${entry.name}`} onClick={() => { setEditingId(entry.id); setEditName(entry.name) }}>
+                        <Pencil size={18} aria-hidden />
+                      </IconButton>
+                      <IconButton label={`Remove ${entry.name}`} onClick={() => setConfirmDelete(entry.id)} className="hover:text-danger">
+                        <Trash2 size={18} aria-hidden />
+                      </IconButton>
+                    </>
+                  )}
+                </div>
 
-              {/* Name row */}
-              <div className="flex items-start justify-between gap-2 mb-1">
-                {editingId === entry.id ? (
-                  <input
-                    ref={editRef}
-                    value={editName}
-                    onChange={e => setEditName(e.target.value)}
-                    onBlur={() => confirmRename(entry.id)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') confirmRename(entry.id)
-                      if (e.key === 'Escape') setEditingId(null)
-                    }}
-                    className="flex-1 bg-[var(--surface-2)] border border-amber-500 rounded-lg px-3 py-1 text-white text-sm focus:outline-none"
-                  />
-                ) : (
-                  <button
-                    onClick={() => startEdit(entry)}
-                    className="font-semibold text-white text-left hover:text-amber-400 transition-colors"
-                  >
-                    {entry.name}
-                  </button>
-                )}
-
-                {/* Delete button */}
                 {confirmDelete === entry.id ? (
-                  <div className="flex gap-2 shrink-0">
-                    <button
-                      onClick={() => deleteSaved(entry.id)}
-                      className="text-xs text-red-400 font-medium hover:text-red-300"
-                    >
-                      Delete
-                    </button>
-                    <button
-                      onClick={() => setConfirmDelete(null)}
-                      className="text-xs text-[var(--muted)] hover:text-white"
-                    >
-                      Cancel
-                    </button>
+                  <div role="group" aria-label={`Remove ${entry.name}?`} className="mt-3 flex items-center gap-2">
+                    <p className="flex-1 text-sm text-fg">Remove from your library?</p>
+                    <Button variant="secondary" onClick={() => setConfirmDelete(null)} autoFocus>Cancel</Button>
+                    <Button variant="danger" onClick={() => deleteSaved(entry.id)}>Remove</Button>
                   </div>
                 ) : (
-                  <button
-                    onClick={() => setConfirmDelete(entry.id)}
-                    className="text-[var(--muted)] hover:text-red-400 transition-colors shrink-0 text-lg leading-none"
-                    aria-label="Delete"
-                  >
-                    ×
-                  </button>
+                  <>
+                    <p className="text-muted text-sm mb-3">
+                      {w && <>{w.duration_minutes} min · <span className="capitalize">{w.location}</span> · </>}{formatDate(entry.created_at)}
+                    </p>
+
+                    {w && (w.muscle_groups ?? []).length > 0 && (
+                      <ul className="flex gap-1.5 flex-wrap mb-4" aria-label="Muscle groups">
+                        {w.muscle_groups.map(m => (
+                          <li key={m} className="text-xs px-2 py-1 rounded-lg bg-surface-2 text-fg/85 capitalize">{m}</li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {w ? (
+                      <div className="flex gap-2">
+                        <Button className="flex-1" onClick={() => router.push(`/workout/${w.id}`)}>
+                          <Play size={16} fill="currentColor" aria-hidden />Start
+                        </Button>
+                        <Button variant="secondary" className="flex-1" onClick={() => requestVariation(w.id, entry.id)} disabled={generating !== null}>
+                          {generating === entry.id ? <><Spinner size={16} label="Generating variation" />Generating…</> : <><Shuffle size={16} aria-hidden />Variation</>}
+                        </Button>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-muted">The original workout was deleted.</p>
+                    )}
+                  </>
                 )}
-              </div>
-
-              {/* Meta */}
-              <p className="text-[var(--muted)] text-sm mb-3">
-                {entry.workout.duration_minutes} min · {entry.workout.location} · {new Date(entry.created_at).toLocaleDateString()}
-              </p>
-
-              {/* Muscle group tags */}
-              {(entry.workout.muscle_groups ?? []).length > 0 && (
-                <div className="flex gap-1.5 flex-wrap mb-3">
-                  {entry.workout.muscle_groups.map(m => (
-                    <span key={m} className="text-xs px-2 py-0.5 rounded-lg bg-[var(--surface-2)] text-[var(--muted)] capitalize">{m}</span>
-                  ))}
-                </div>
-              )}
-
-              {/* Actions */}
-              <div className="flex gap-2">
-                <button
-                  onClick={() => router.push(`/workout/${entry.workout.id}`)}
-                  className="flex-1 bg-amber-500 hover:bg-amber-400 text-black font-medium rounded-xl py-2 text-sm transition-colors"
-                >
-                  Start
-                </button>
-                <button
-                  onClick={() => requestVariation(entry.workout.id, entry.id)}
-                  disabled={generating === entry.id}
-                  className="flex-1 bg-[var(--surface-2)] hover:bg-[var(--border)] text-white font-medium rounded-xl py-2 text-sm transition-colors disabled:opacity-50"
-                >
-                  {generating === entry.id ? 'Generating…' : 'Variation'}
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
+              </li>
+            )
+          })}
+        </ul>
       )}
     </main>
   )

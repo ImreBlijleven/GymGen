@@ -1,11 +1,14 @@
 'use client'
 
-import { useEffect, useState, use, useCallback, useRef } from 'react'
+import { useEffect, useState, use, useCallback } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
+import { GripVertical, NotebookPen, Shuffle, Trash2, Plus, Pencil, Check, StickyNote, Play } from 'lucide-react'
 import type { Workout, Exercise } from '@/lib/types'
 import {
   DndContext,
   closestCenter,
+  KeyboardSensor,
   PointerSensor,
   TouchSensor,
   useSensor,
@@ -15,20 +18,26 @@ import {
 import {
   SortableContext,
   verticalListSortingStrategy,
+  sortableKeyboardCoordinates,
   useSortable,
   arrayMove,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import ExerciseNotes from '@/components/ExerciseNotes'
+import BackButton from '@/components/BackButton'
+import { Button, IconButton, PageSpinner, Spinner, ErrorNote } from '@/components/ui'
+import { useToast } from '@/components/Toaster'
+import { api, getWorkout, errorMessage, formatSeconds } from '@/lib/client'
 
-function exerciseKey(e: Exercise, i: number) {
-  return `${e.name}-${i}`
-}
+// Stable per-row identity that survives reordering (name + index went stale after a move)
+let keySeq = 0
+const newKey = () => `ex-${++keySeq}`
 
 interface SortableExerciseProps {
   id: string
   index: number
   exercise: Exercise
+  editing: boolean
   swapping: boolean
   anyBusy: boolean
   isCurrent?: boolean
@@ -38,13 +47,19 @@ interface SortableExerciseProps {
   onToggleNotes: () => void
 }
 
-function SortableExercise({ id, index, exercise, swapping, anyBusy, isCurrent, notesOpen, onSwap, onRemove, onToggleNotes }: SortableExerciseProps) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
+function exerciseSummary(e: Exercise) {
+  if (e.sets && e.reps) return `${e.sets} × ${e.reps} reps`
+  if (e.duration_seconds) return formatSeconds(e.duration_seconds)
+  return null
+}
+
+function SortableExercise({ id, index, exercise, editing, swapping, anyBusy, isCurrent, notesOpen, onSwap, onRemove, onToggleNotes }: SortableExerciseProps) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: !editing })
 
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
-    opacity: isDragging ? 0.5 : 1,
+    opacity: isDragging ? 0.6 : 1,
     zIndex: isDragging ? 10 : undefined,
   }
 
@@ -52,83 +67,58 @@ function SortableExercise({ id, index, exercise, swapping, anyBusy, isCurrent, n
     <div
       ref={setNodeRef}
       style={style}
-      className={`rounded-2xl px-4 py-3 flex items-center gap-3 touch-none select-none border ${isCurrent ? 'bg-amber-500/10 border-amber-500/40' : 'bg-[var(--surface)] border-[var(--border)]'}`}
+      className={`rounded-2xl pl-2 pr-1 py-2 flex items-center gap-1 border ${isDragging ? 'shadow-[0_8px_24px_rgba(0,0,0,0.5)]' : ''} ${
+        isCurrent ? 'bg-accent/10 border-accent/40' : 'bg-surface border-line'
+      }`}
     >
-      {/* Drag handle */}
-      <button
-        {...attributes}
-        {...listeners}
-        className="shrink-0 text-[var(--muted)] hover:text-white cursor-grab active:cursor-grabbing p-1 -ml-1 touch-none"
-        aria-label="Drag to reorder"
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-          <circle cx="5" cy="4" r="1.5" /><circle cx="11" cy="4" r="1.5" />
-          <circle cx="5" cy="8" r="1.5" /><circle cx="11" cy="8" r="1.5" />
-          <circle cx="5" cy="12" r="1.5" /><circle cx="11" cy="12" r="1.5" />
-        </svg>
-      </button>
+      {editing ? (
+        <button
+          type="button"
+          {...attributes}
+          {...listeners}
+          className="shrink-0 w-11 h-11 inline-flex items-center justify-center rounded-xl text-muted hover:text-fg cursor-grab active:cursor-grabbing touch-none"
+          aria-label={`Move ${exercise.name}. Press space, then arrow keys.`}
+        >
+          <GripVertical size={18} aria-hidden />
+        </button>
+      ) : (
+        <span className="shrink-0 w-11 text-center font-display text-xl font-bold text-muted tabular" aria-hidden>{index + 1}</span>
+      )}
 
-      {/* Index */}
-      <span className="text-[var(--muted)] text-sm w-5 shrink-0 text-center">{index + 1}</span>
-
-      {/* Details */}
-      <div className="flex-1 min-w-0">
-        <p className="text-white font-medium truncate">{exercise.name}</p>
-        <p className="text-[var(--muted)] text-xs mt-0.5">
-          {exercise.sets && exercise.reps
-            ? `${exercise.sets} × ${exercise.reps} reps`
-            : exercise.duration_seconds
-            ? `${Math.round(exercise.duration_seconds / 60)} min`
-            : null}
-          {exercise.equipment && (
-            <span className="ml-2 capitalize opacity-70">{exercise.equipment}</span>
+      <div className="flex-1 min-w-0 py-1">
+        <p className="text-fg font-medium leading-snug">{exercise.name}</p>
+        <p className="text-muted text-sm mt-0.5">
+          {exerciseSummary(exercise)}
+          {exercise.equipment && exercise.equipment.toLowerCase() !== 'bodyweight' && (
+            <span className="capitalize"> · {exercise.equipment}</span>
           )}
         </p>
         {exercise.user_notes && !notesOpen && (
-          <p className="text-amber-300/80 text-xs mt-1 truncate">📝 {exercise.user_notes}</p>
+          <p className="flex items-center gap-1.5 text-accent-soft text-sm mt-1 min-w-0">
+            <StickyNote size={14} className="shrink-0" aria-hidden />
+            <span className="truncate">{exercise.user_notes}</span>
+          </p>
         )}
       </div>
 
-      {/* Notes */}
-      <button
-        onClick={onToggleNotes}
-        className={`shrink-0 p-1 transition-colors ${notesOpen || exercise.user_notes ? 'text-amber-400' : 'text-[var(--muted)] hover:text-white'}`}
-        aria-label={exercise.user_notes ? 'Edit note' : 'Add note'}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 20h9" />
-          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-        </svg>
-      </button>
-
-      {/* Swap */}
-      <button
-        onClick={onSwap}
-        disabled={anyBusy}
-        className="shrink-0 text-xs px-3 py-1.5 rounded-xl bg-[var(--surface-2)] text-[var(--muted)] hover:text-white hover:bg-[var(--border)] transition-colors disabled:opacity-40"
-      >
-        {swapping ? (
-          <span className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-full border border-amber-500 border-t-transparent animate-spin inline-block" />
-            Swapping
-          </span>
-        ) : 'Swap'}
-      </button>
-
-      {/* Trash */}
-      <button
-        onClick={onRemove}
-        disabled={anyBusy}
-        className="shrink-0 text-[var(--muted)] hover:text-red-400 transition-colors disabled:opacity-40 p-1"
-        aria-label="Remove exercise"
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="3 6 5 6 21 6" />
-          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-          <path d="M10 11v6M14 11v6" />
-          <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-        </svg>
-      </button>
+      {editing && (
+        <>
+          <IconButton
+            label={exercise.user_notes ? `Edit note for ${exercise.name}` : `Add note to ${exercise.name}`}
+            aria-expanded={notesOpen}
+            onClick={onToggleNotes}
+            className={notesOpen || exercise.user_notes ? 'text-accent' : ''}
+          >
+            <NotebookPen size={18} aria-hidden />
+          </IconButton>
+          <IconButton label={`Swap ${exercise.name} for a similar exercise`} onClick={onSwap} disabled={anyBusy}>
+            {swapping ? <Spinner size={16} label="Swapping" /> : <Shuffle size={18} aria-hidden />}
+          </IconButton>
+          <IconButton label={`Remove ${exercise.name}`} onClick={onRemove} disabled={anyBusy} className="hover:text-danger">
+            <Trash2 size={18} aria-hidden />
+          </IconButton>
+        </>
+      )}
     </div>
   )
 }
@@ -137,62 +127,54 @@ interface AddRowProps {
   insertIndex: number
   isOpen: boolean
   isLoading: boolean
+  disabled: boolean
   onOpen: () => void
   onCancel: () => void
   onSubmit: (desc: string) => void
 }
 
-function AddRow({ insertIndex, isOpen, isLoading, onOpen, onCancel, onSubmit }: AddRowProps) {
+function AddRow({ insertIndex, isOpen, isLoading, disabled, onOpen, onCancel, onSubmit }: AddRowProps) {
   const [desc, setDesc] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  useEffect(() => {
-    if (isOpen) { setDesc(''); setTimeout(() => inputRef.current?.focus(), 50) }
-  }, [isOpen])
 
   if (isOpen) {
     return (
-      <div className="bg-[var(--surface)] border border-amber-500/40 rounded-2xl px-4 py-3 flex gap-2 items-center">
+      <form
+        onSubmit={e => { e.preventDefault(); if (desc.trim()) onSubmit(desc.trim()) }}
+        className="my-2 bg-surface border border-accent/40 rounded-2xl pl-4 pr-1 py-1 flex gap-1 items-center"
+      >
+        <label htmlFor={`add-${insertIndex}`} className="sr-only">Exercise to add at position {insertIndex + 1}</label>
         <input
-          ref={inputRef}
+          id={`add-${insertIndex}`}
+          autoFocus
           value={desc}
           onChange={e => setDesc(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && desc.trim()) onSubmit(desc.trim())
-            if (e.key === 'Escape') onCancel()
-          }}
-          placeholder="e.g. a core exercise, bicep curl, 10 min cardio…"
-          className="flex-1 bg-transparent text-white text-sm placeholder:text-[var(--muted)] focus:outline-none"
+          onKeyDown={e => { if (e.key === 'Escape') onCancel() }}
+          placeholder="e.g. a core exercise, bicep curl…"
+          className="flex-1 min-w-0 bg-transparent text-fg text-sm placeholder:text-muted py-2"
         />
         {isLoading ? (
-          <span className="w-4 h-4 rounded-full border-2 border-amber-500 border-t-transparent animate-spin shrink-0" />
+          <span className="w-11 h-11 inline-flex items-center justify-center"><Spinner size={18} label="Adding exercise" /></span>
         ) : (
           <>
-            <button
-              onClick={() => desc.trim() && onSubmit(desc.trim())}
-              disabled={!desc.trim()}
-              className="text-xs text-amber-400 hover:text-amber-300 font-medium disabled:opacity-40 shrink-0"
-            >
-              Add
-            </button>
-            <button onClick={onCancel} className="text-xs text-[var(--muted)] hover:text-white shrink-0">
-              Cancel
-            </button>
+            <button type="submit" disabled={!desc.trim()} className="min-h-11 px-3 text-sm text-accent hover:text-accent-hover font-semibold disabled:opacity-40">Add</button>
+            <button type="button" onClick={onCancel} className="min-h-11 px-3 text-sm text-muted hover:text-fg">Cancel</button>
           </>
         )}
-      </div>
+      </form>
     )
   }
 
   return (
     <button
-      onClick={onOpen}
-      className="w-full flex items-center justify-center gap-1.5 py-1 text-[var(--muted)] hover:text-amber-400 transition-colors group"
+      type="button"
+      onClick={() => { setDesc(''); onOpen() }}
+      disabled={disabled}
+      className="w-full min-h-11 flex items-center justify-center gap-2 text-muted hover:text-accent transition-colors group disabled:opacity-40"
       aria-label={`Add exercise at position ${insertIndex + 1}`}
     >
-      <span className="w-4 h-px bg-[var(--border)] group-hover:bg-amber-500/40 transition-colors flex-1" />
-      <span className="text-xs font-bold">+</span>
-      <span className="w-4 h-px bg-[var(--border)] group-hover:bg-amber-500/40 transition-colors flex-1" />
+      <span className="h-px bg-line group-hover:bg-accent/40 transition-colors flex-1" />
+      <Plus size={16} aria-hidden />
+      <span className="h-px bg-line group-hover:bg-accent/40 transition-colors flex-1" />
     </button>
   )
 }
@@ -201,12 +183,15 @@ export default function WorkoutOverviewPage({ params }: { params: Promise<{ id: 
   const { id } = use(params)
   const router = useRouter()
   const searchParams = useSearchParams()
-  const resumeIndex = parseInt(searchParams.get('resume') ?? '0') || 0
+  const toast = useToast()
+  const resumeParam = searchParams.get('resume')
+  const resumeIndex = resumeParam !== null ? parseInt(resumeParam) || 0 : null
 
   const [workout, setWorkout] = useState<Workout | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [exercises, setExercises] = useState<Exercise[]>([])
   const [keys, setKeys] = useState<string[]>([])
-  const [loading, setLoading] = useState(true)
+  const [editing, setEditing] = useState(false)
   const [swapping, setSwapping] = useState<number | null>(null)
   const [adding, setAdding] = useState<number | null>(null) // index to insert before (exercises.length = append)
   const [addingLoading, setAddingLoading] = useState(false)
@@ -216,210 +201,230 @@ export default function WorkoutOverviewPage({ params }: { params: Promise<{ id: 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
 
-  useEffect(() => {
-    fetch('/api/workouts')
-      .then(r => r.json())
-      .then(d => {
-        const found = (d.workouts ?? []).find((w: Workout) => w.id === id) ?? null
-        setWorkout(found)
-        const exs: Exercise[] = found?.plan.exercises ?? []
-        setExercises(exs)
-        setKeys(exs.map(exerciseKey))
-        setLoading(false)
+  const load = useCallback(() => {
+    getWorkout(id)
+      .then(w => {
+        setWorkout(w)
+        setExercises(w.plan.exercises)
+        setKeys(w.plan.exercises.map(newKey))
       })
+      .catch(e => setLoadError(errorMessage(e)))
   }, [id])
 
-  const persist = useCallback(async (updated: Exercise[]) => {
+  useEffect(() => { load() }, [load])
+
+  /** Saves the list; on failure puts the previous list back and says so. */
+  const persist = useCallback(async (updated: Exercise[], previous: { exercises: Exercise[]; keys: string[] }) => {
     setSaving(true)
-    await fetch(`/api/workouts/${id}/reorder`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ exercises: updated }),
-    })
-    setSaving(false)
-  }, [id])
+    try {
+      await api(`/api/workouts/${id}/reorder`, { method: 'PATCH', json: { exercises: updated } })
+    } catch (e) {
+      setExercises(previous.exercises)
+      setKeys(previous.keys)
+      toast.show(`Change not saved. ${errorMessage(e)}`, { tone: 'error' })
+    } finally {
+      setSaving(false)
+    }
+  }, [id, toast])
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event
     if (!over || active.id === over.id) return
     const oldIndex = keys.indexOf(active.id as string)
     const newIndex = keys.indexOf(over.id as string)
+    const previous = { exercises, keys }
     const newExercises = arrayMove(exercises, oldIndex, newIndex)
-    const newKeys = arrayMove(keys, oldIndex, newIndex)
     setExercises(newExercises)
-    setKeys(newKeys)
-    persist(newExercises)
+    setKeys(arrayMove(keys, oldIndex, newIndex))
+    persist(newExercises, previous)
   }
 
   async function swapExercise(index: number) {
     setSwapping(index)
     try {
-      const res = await fetch(`/api/workouts/${id}/swap`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ exercise_index: index }),
-      })
-      if (!res.ok) throw new Error()
-      const { exercise } = await res.json()
+      const { exercise } = await api<{ exercise: Exercise }>(`/api/workouts/${id}/swap`, { method: 'POST', json: { exercise_index: index } })
       setExercises(prev => { const u = [...prev]; u[index] = exercise; return u })
-      setKeys(prev => { const u = [...prev]; u[index] = exerciseKey(exercise, index); return u })
+      toast.show(`Swapped in ${exercise.name}`)
+    } catch (e) {
+      toast.show(`Couldn’t swap. ${errorMessage(e)}`, { tone: 'error' })
     } finally {
       setSwapping(null)
     }
   }
 
-  async function removeExercise(index: number) {
+  function removeExercise(index: number) {
+    const previous = { exercises, keys }
+    const removed = exercises[index]
     const updated = exercises.filter((_, i) => i !== index)
-    const updatedKeys = updated.map(exerciseKey)
     setExercises(updated)
-    setKeys(updatedKeys)
-    persist(updated)
+    setKeys(keys.filter((_, i) => i !== index))
+    persist(updated, previous)
+    toast.show(`Removed ${removed.name}`, {
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          setExercises(previous.exercises)
+          setKeys(previous.keys)
+          persist(previous.exercises, { exercises: updated, keys: previous.keys.filter((_, i) => i !== index) })
+        },
+      },
+    })
   }
 
   async function addExercise(insertIndex: number, description: string) {
     setAddingLoading(true)
     try {
-      const res = await fetch(`/api/workouts/${id}/add`, {
+      const { exercise } = await api<{ exercise: Exercise }>(`/api/workouts/${id}/add`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ description, insert_index: insertIndex }),
+        json: { description, insert_index: insertIndex },
       })
-      if (!res.ok) throw new Error()
-      const { exercise } = await res.json()
-      setExercises(prev => {
-        const u = [...prev]
-        u.splice(insertIndex, 0, exercise)
-        return u
-      })
-      setKeys(prev => {
-        const u = [...prev]
-        u.splice(insertIndex, 0, exerciseKey(exercise, insertIndex))
-        return u
-      })
+      setExercises(prev => { const u = [...prev]; u.splice(insertIndex, 0, exercise); return u })
+      setKeys(prev => { const u = [...prev]; u.splice(insertIndex, 0, newKey()); return u })
       setAdding(null)
+    } catch (e) {
+      toast.show(`Couldn’t add that exercise. ${errorMessage(e)}`, { tone: 'error' })
     } finally {
       setAddingLoading(false)
     }
   }
 
-  if (loading) {
+  if (loadError) {
     return (
-      <div className="flex-1 flex items-center justify-center">
-        <div className="w-8 h-8 rounded-full border-2 border-amber-500 border-t-transparent animate-spin" />
-      </div>
+      <main className="flex-1 flex flex-col justify-center max-w-lg mx-auto w-full px-4 gap-4">
+        <h1 className="font-display text-4xl font-extrabold uppercase text-fg">Can’t open this workout</h1>
+        <ErrorNote message={loadError} onRetry={() => { setLoadError(null); load() }} />
+        <div className="flex gap-2">
+          <Link href="/generate/saved" className="flex-1"><Button variant="secondary" className="w-full">Saved workouts</Button></Link>
+          <Link href="/" className="flex-1"><Button variant="secondary" className="w-full">Home</Button></Link>
+        </div>
+      </main>
     )
   }
 
-  if (!workout) {
-    return (
-      <div className="flex-1 flex flex-col items-center justify-center gap-3">
-        <p className="text-white">Workout not found</p>
-        <button onClick={() => router.push('/')} className="text-amber-500 text-sm">Go home</button>
-      </div>
-    )
-  }
+  if (!workout) return <PageSpinner />
 
   const equipmentNeeded = Array.from(
     new Set(exercises.map(e => e.equipment).filter((eq): eq is string => !!eq && eq.toLowerCase() !== 'bodyweight')),
   )
   const anyBusy = swapping !== null || addingLoading
+  const resuming = resumeIndex !== null && resumeIndex < exercises.length
+  const startHref = `/workout/${id}${resuming ? `?start=${resumeIndex}` : ''}`
+
+  const addRow = (insertIndex: number) => (
+    <AddRow
+      insertIndex={insertIndex}
+      isOpen={adding === insertIndex}
+      isLoading={addingLoading && adding === insertIndex}
+      disabled={anyBusy}
+      onOpen={() => setAdding(insertIndex)}
+      onCancel={() => setAdding(null)}
+      onSubmit={desc => addExercise(insertIndex, desc)}
+    />
+  )
 
   return (
-    <main className="flex-1 flex flex-col max-w-lg mx-auto w-full px-4 py-6">
-      {/* Header */}
-      <div className="mb-6">
-        <h2 className="text-2xl font-bold text-white">{workout.title}</h2>
-        <p className="text-[var(--muted)] text-sm mt-1">
-          {workout.duration_minutes} min · {workout.plan.muscle_groups.join(', ')}
-        </p>
-      </div>
+    <main className="flex-1 flex flex-col max-w-lg mx-auto w-full">
+      <div className="flex-1 px-4 pt-4">
+        <BackButton href={resuming ? startHref : '/'} label={resuming ? 'Back to workout' : 'Home'} />
 
-      {/* Equipment */}
-      {equipmentNeeded.length > 0 && (
-        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-4 mb-5">
-          <p className="text-xs text-[var(--muted)] uppercase tracking-wide font-medium mb-2">Equipment needed</p>
-          <div className="flex flex-wrap gap-2">
-            {equipmentNeeded.map(eq => (
-              <span key={eq} className="text-sm px-3 py-1 rounded-xl bg-[var(--surface-2)] text-white capitalize">{eq}</span>
-            ))}
-          </div>
+        <header className="mb-5">
+          <h1 className="font-display text-4xl font-extrabold uppercase leading-none tracking-wide text-fg">{workout.title}</h1>
+          <p className="text-muted text-sm mt-2">
+            {workout.duration_minutes} min · <span className="capitalize">{workout.plan.muscle_groups.join(', ')}</span>
+          </p>
+        </header>
+
+        {equipmentNeeded.length > 0 && (
+          <section aria-labelledby="equipment-title" className="mb-5">
+            <h2 id="equipment-title" className="text-sm font-semibold text-fg mb-2">Equipment needed</h2>
+            <ul className="flex flex-wrap gap-2">
+              {equipmentNeeded.map(eq => (
+                <li key={eq} className="text-sm px-3 py-1.5 rounded-xl bg-surface border border-line text-fg capitalize">{eq}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="text-sm font-semibold text-fg">
+            {exercises.length} exercises
+            <span className="ml-2 font-normal text-muted" aria-live="polite">{saving ? 'Saving…' : ''}</span>
+          </h2>
+          <button
+            type="button"
+            onClick={() => { setEditing(e => !e); setAdding(null); setNotesOpen(null) }}
+            aria-pressed={editing}
+            className="-mr-2 min-h-11 px-3 inline-flex items-center gap-1.5 rounded-xl text-sm font-semibold text-accent hover:text-accent-hover"
+          >
+            {editing ? <><Check size={16} aria-hidden />Done</> : <><Pencil size={16} aria-hidden />Edit plan</>}
+          </button>
         </div>
-      )}
 
-      {/* Header row */}
-      <div className="flex items-center justify-between mb-3">
-        <p className="text-xs text-[var(--muted)] uppercase tracking-wide font-medium">{exercises.length} exercises</p>
-        {saving && <p className="text-xs text-[var(--muted)]">Saving…</p>}
+        {exercises.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-line-strong p-6 text-center mb-6">
+            <p className="text-fg font-medium">No exercises left</p>
+            <p className="text-muted text-sm mt-1 mb-3">Add at least one to start this workout.</p>
+            {addRow(0)}
+          </div>
+        ) : (
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+            <SortableContext items={keys} strategy={verticalListSortingStrategy}>
+              <ol className={`flex flex-col mb-6 ${editing ? '' : 'gap-2'}`}>
+                {editing && <li>{addRow(0)}</li>}
+                {exercises.map((exercise, i) => (
+                  <li key={keys[i]} className="flex flex-col">
+                    <SortableExercise
+                      id={keys[i]}
+                      index={i}
+                      exercise={exercise}
+                      editing={editing}
+                      swapping={swapping === i}
+                      anyBusy={anyBusy}
+                      isCurrent={resuming && i === resumeIndex}
+                      notesOpen={notesOpen === keys[i]}
+                      onSwap={() => swapExercise(i)}
+                      onRemove={() => removeExercise(i)}
+                      onToggleNotes={() => setNotesOpen(open => (open === keys[i] ? null : keys[i]))}
+                    />
+                    {notesOpen === keys[i] && (
+                      <div className="mt-2">
+                        <ExerciseNotes
+                          workoutId={id}
+                          exerciseIndex={i}
+                          value={exercise.user_notes}
+                          startEditing
+                          onClose={() => setNotesOpen(null)}
+                          onSaved={notes => setExercises(prev => {
+                            const u = [...prev]
+                            u[i] = { ...u[i], user_notes: notes }
+                            return u
+                          })}
+                        />
+                      </div>
+                    )}
+                    {editing && addRow(i + 1)}
+                  </li>
+                ))}
+              </ol>
+            </SortableContext>
+          </DndContext>
+        )}
       </div>
 
-      {/* List */}
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-        <SortableContext items={keys} strategy={verticalListSortingStrategy}>
-          <div className="flex flex-col mb-6">
-            {/* Add before first */}
-            <AddRow
-              insertIndex={0}
-              isOpen={adding === 0}
-              isLoading={addingLoading && adding === 0}
-              onOpen={() => setAdding(0)}
-              onCancel={() => setAdding(null)}
-              onSubmit={desc => addExercise(0, desc)}
-            />
-
-            {exercises.map((exercise, i) => (
-              <div key={keys[i]} className="flex flex-col">
-                <SortableExercise
-                  id={keys[i]}
-                  index={i}
-                  exercise={exercise}
-                  swapping={swapping === i}
-                  anyBusy={anyBusy}
-                  isCurrent={i === resumeIndex && resumeIndex > 0}
-                  notesOpen={notesOpen === keys[i]}
-                  onSwap={() => swapExercise(i)}
-                  onRemove={() => removeExercise(i)}
-                  onToggleNotes={() => setNotesOpen(open => open === keys[i] ? null : keys[i])}
-                />
-                {notesOpen === keys[i] && (
-                  <div className="mt-2">
-                    <ExerciseNotes
-                      workoutId={id}
-                      exerciseIndex={i}
-                      value={exercise.user_notes}
-                      startEditing
-                      onClose={() => setNotesOpen(null)}
-                      onSaved={notes => setExercises(prev => {
-                        const u = [...prev]
-                        u[i] = { ...u[i], user_notes: notes }
-                        return u
-                      })}
-                    />
-                  </div>
-                )}
-                {/* Add after this exercise */}
-                <AddRow
-                  insertIndex={i + 1}
-                  isOpen={adding === i + 1}
-                  isLoading={addingLoading && adding === i + 1}
-                  onOpen={() => setAdding(i + 1)}
-                  onCancel={() => setAdding(null)}
-                  onSubmit={desc => addExercise(i + 1, desc)}
-                />
-              </div>
-            ))}
-          </div>
-        </SortableContext>
-      </DndContext>
-
-      {/* Begin / Resume */}
-      <button
-        onClick={() => router.push(`/workout/${id}${resumeIndex > 0 ? `?start=${resumeIndex}` : ''}`)}
-        className="w-full bg-amber-500 hover:bg-amber-400 text-black font-bold rounded-2xl py-4 text-lg transition-colors active:scale-[0.98]"
-      >
-        {resumeIndex > 0 ? `Resume at exercise ${resumeIndex + 1} →` : 'Begin Workout →'}
-      </button>
+      <div className="sticky bottom-0 px-4 pt-3 pb-safe border-t border-line bg-canvas/95 backdrop-blur-sm">
+        <Button
+          size="lg"
+          className="w-full font-display uppercase tracking-wider text-xl font-extrabold"
+          disabled={exercises.length === 0 || anyBusy}
+          onClick={() => router.push(startHref)}
+        >
+          <Play size={20} fill="currentColor" aria-hidden />
+          {resuming ? `Resume at exercise ${resumeIndex + 1}` : 'Begin workout'}
+        </Button>
+      </div>
     </main>
   )
 }

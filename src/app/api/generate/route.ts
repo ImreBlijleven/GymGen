@@ -78,7 +78,8 @@ export async function POST(request: NextRequest) {
   } catch (e) {
     console.error('[generate] LLM error:', e)
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'Failed to generate workout. Please try again.' },
+      // Provider details stay in the server log; the user gets a message they can act on
+      { error: 'We couldn’t generate a workout right now. Try again in a moment.' },
       { status: 502 },
     )
   }
