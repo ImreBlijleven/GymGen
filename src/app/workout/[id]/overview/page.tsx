@@ -3,7 +3,7 @@
 import { useEffect, useState, use, useCallback } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { GripVertical, NotebookPen, Shuffle, Trash2, Plus, Pencil, Check, StickyNote, Play } from 'lucide-react'
+import { ArrowUp, ArrowDown, GripVertical, NotebookPen, Shuffle, Trash2, Plus, Pencil, Check, StickyNote, Play } from 'lucide-react'
 import type { Workout, Exercise } from '@/lib/types'
 import {
   DndContext,
@@ -42,6 +42,8 @@ interface SortableExerciseProps {
   anyBusy: boolean
   isCurrent?: boolean
   notesOpen: boolean
+  moveOpen: boolean
+  onToggleMove: () => void
   onSwap: () => void
   onRemove: () => void
   onToggleNotes: () => void
@@ -53,7 +55,7 @@ function exerciseSummary(e: Exercise) {
   return null
 }
 
-function SortableExercise({ id, index, exercise, editing, swapping, anyBusy, isCurrent, notesOpen, onSwap, onRemove, onToggleNotes }: SortableExerciseProps) {
+function SortableExercise({ id, index, exercise, editing, swapping, anyBusy, isCurrent, notesOpen, moveOpen, onToggleMove, onSwap, onRemove, onToggleNotes }: SortableExerciseProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: !editing })
 
   const style = {
@@ -76,8 +78,10 @@ function SortableExercise({ id, index, exercise, editing, swapping, anyBusy, isC
           type="button"
           {...attributes}
           {...listeners}
-          className="shrink-0 w-12 h-12 sm:w-11 sm:h-11 inline-flex items-center justify-center rounded-xl text-muted hover:text-fg cursor-grab active:cursor-grabbing touch-none"
-          aria-label={`Move ${exercise.name}. Press space, then arrow keys.`}
+          onClick={onToggleMove}
+          aria-expanded={moveOpen}
+          className={`shrink-0 w-12 h-12 sm:w-11 sm:h-11 inline-flex items-center justify-center rounded-xl hover:text-fg cursor-grab active:cursor-grabbing touch-none ${moveOpen ? 'text-accent bg-surface-2' : 'text-muted'}`}
+          aria-label={`Move ${exercise.name}. Drag, tap for up and down buttons, or press space and then arrow keys.`}
         >
           <GripVertical size={18} aria-hidden />
         </button>
@@ -222,6 +226,8 @@ export default function WorkoutOverviewPage({ params }: { params: Promise<{ id: 
   const [addingLoading, setAddingLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [notesOpen, setNotesOpen] = useState<string | null>(null) // key of the exercise whose note editor is open
+  const [moveOpen, setMoveOpen] = useState<string | null>(null) // key of the exercise showing Move up / Move down
+  const [announcement, setAnnouncement] = useState('')
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -258,12 +264,17 @@ export default function WorkoutOverviewPage({ params }: { params: Promise<{ id: 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event
     if (!over || active.id === over.id) return
-    const oldIndex = keys.indexOf(active.id as string)
-    const newIndex = keys.indexOf(over.id as string)
+    moveExercise(keys.indexOf(active.id as string), keys.indexOf(over.id as string))
+  }
+
+  /** Reorder by drag or by the Move up / Move down buttons (the no-drag alternative). */
+  function moveExercise(from: number, to: number) {
+    if (to < 0 || to >= exercises.length || from === to) return
     const previous = { exercises, keys }
-    const newExercises = arrayMove(exercises, oldIndex, newIndex)
+    const newExercises = arrayMove(exercises, from, to)
     setExercises(newExercises)
-    setKeys(arrayMove(keys, oldIndex, newIndex))
+    setKeys(arrayMove(keys, from, to))
+    setAnnouncement(`${exercises[from].name} moved to position ${to + 1} of ${exercises.length}`)
     persist(newExercises, previous)
   }
 
@@ -380,13 +391,15 @@ export default function WorkoutOverviewPage({ params }: { params: Promise<{ id: 
           </h2>
           <button
             type="button"
-            onClick={() => { setEditing(e => !e); setAdding(null); setNotesOpen(null) }}
+            onClick={() => { setEditing(e => !e); setAdding(null); setNotesOpen(null); setMoveOpen(null) }}
             aria-pressed={editing}
             className="-mr-2 min-h-12 sm:min-h-11 px-3 inline-flex items-center gap-1.5 rounded-xl text-sm font-semibold text-accent hover:text-accent-hover"
           >
             {editing ? <><Check size={16} aria-hidden />Done</> : <><Pencil size={16} aria-hidden />Edit plan</>}
           </button>
         </div>
+
+        <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
 
         {exercises.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-line-strong p-6 text-center mb-6">
@@ -410,10 +423,22 @@ export default function WorkoutOverviewPage({ params }: { params: Promise<{ id: 
                       anyBusy={anyBusy}
                       isCurrent={resuming && i === resumeIndex}
                       notesOpen={notesOpen === keys[i]}
+                      moveOpen={moveOpen === keys[i]}
+                      onToggleMove={() => { setNotesOpen(null); setMoveOpen(open => (open === keys[i] ? null : keys[i])) }}
                       onSwap={() => swapExercise(i)}
                       onRemove={() => removeExercise(i)}
-                      onToggleNotes={() => setNotesOpen(open => (open === keys[i] ? null : keys[i]))}
+                      onToggleNotes={() => { setMoveOpen(null); setNotesOpen(open => (open === keys[i] ? null : keys[i])) }}
                     />
+                    {editing && moveOpen === keys[i] && (
+                      <div className="mt-2 flex gap-2" role="group" aria-label={`Move ${exercise.name}`}>
+                        <Button variant="secondary" className="flex-1" onClick={() => moveExercise(i, i - 1)} disabled={i === 0 || saving}>
+                          <ArrowUp size={16} aria-hidden />Move up
+                        </Button>
+                        <Button variant="secondary" className="flex-1" onClick={() => moveExercise(i, i + 1)} disabled={i === exercises.length - 1 || saving}>
+                          <ArrowDown size={16} aria-hidden />Move down
+                        </Button>
+                      </div>
+                    )}
                     {notesOpen === keys[i] && (
                       <div className="mt-2">
                         <ExerciseNotes
