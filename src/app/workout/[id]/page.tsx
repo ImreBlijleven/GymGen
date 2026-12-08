@@ -348,17 +348,17 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
           )}
         </dl>
 
-        {/* Machine or spot taken: do it later, or do something similar now */}
-        <div className="flex items-center gap-2 mb-5">
-          <p className="text-sm text-muted shrink-0">Machine taken?</p>
+        {/* Machine or spot taken: a quiet text row; tall hit areas, small visual weight */}
+        <div className="flex items-center gap-1 -mt-3 mb-3 text-sm">
+          <p className="text-muted mr-1">Machine taken?</p>
           {!isLast && (
-            <Button variant="secondary" className="flex-1 text-sm px-3" onClick={doLater} disabled={swapping}>
-              <ArrowDownToLine size={16} aria-hidden />Do later
-            </Button>
+            <button type="button" onClick={doLater} disabled={swapping} className="min-h-11 px-2 inline-flex items-center gap-1.5 rounded-lg font-medium text-accent hover:text-accent-hover disabled:opacity-40">
+              <ArrowDownToLine size={14} aria-hidden />Do later
+            </button>
           )}
-          <Button variant="secondary" className="flex-1 text-sm px-3" onClick={swapForSimilar} disabled={swapping}>
-            {swapping ? <><Spinner size={16} label="Finding a similar exercise" />Swapping…</> : <><Shuffle size={16} aria-hidden />Swap</>}
-          </Button>
+          <button type="button" onClick={swapForSimilar} disabled={swapping} className="min-h-11 px-2 inline-flex items-center gap-1.5 rounded-lg font-medium text-accent hover:text-accent-hover disabled:opacity-40">
+            {swapping ? <><Spinner size={14} label="Finding a similar exercise" />Swapping…</> : <><Shuffle size={14} aria-hidden />Swap</>}
+          </button>
         </div>
 
         {/* Set tracker: tap a plate to correct the count */}
