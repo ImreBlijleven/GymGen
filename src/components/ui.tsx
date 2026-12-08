@@ -130,6 +130,35 @@ export function GeneratingScreen({ title }: { title: string }) {
   )
 }
 
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/**
+ * Modal focus: keeps Tab inside the dialog, closes on Escape (when given),
+ * and on close returns focus to the control that opened it.
+ */
+export function useDialogFocus(ref: React.RefObject<HTMLElement | null>, onEscape?: () => void) {
+  const escape = useRef(onEscape)
+  useEffect(() => { escape.current = onEscape })
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && escape.current) { e.preventDefault(); escape.current() }
+      if (e.key !== 'Tab' || !ref.current) return
+      const items = Array.from(ref.current.querySelectorAll<HTMLElement>(FOCUSABLE))
+      if (items.length === 0) return
+      const first = items[0], last = items[items.length - 1]
+      const active = document.activeElement
+      if (e.shiftKey && (active === first || !ref.current.contains(active))) { e.preventDefault(); last.focus() }
+      else if (!e.shiftKey && (active === last || !ref.current.contains(active))) { e.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      if (opener && opener.isConnected) opener.focus()
+    }
+  }, [ref])
+}
+
 /** Bottom sheet dialog for a decision that must not happen by accident. */
 export function ConfirmSheet({
   title,
@@ -149,14 +178,9 @@ export function ConfirmSheet({
   onCancel: () => void
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null)
-  const cancel = useRef(onCancel)
-  useEffect(() => { cancel.current = onCancel })
-  useEffect(() => {
-    cancelRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') cancel.current() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  const sheetRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(sheetRef, onCancel)
+  useEffect(() => { cancelRef.current?.focus() }, [])
 
   // Swipe down to dismiss: the sheet follows the finger and closes on distance or a quick flick
   const [dragY, setDragY] = useState(0)
@@ -184,11 +208,12 @@ export function ConfirmSheet({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 px-4 pb-safe" onClick={onCancel}>
       <div
+        ref={sheetRef}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby={body ? 'confirm-body' : undefined}
-        className={`w-full max-w-lg rounded-3xl border border-line bg-surface px-6 pb-6 pt-3 flex flex-col gap-3 touch-none ${dragging ? '' : 'transition-transform duration-200 ease-out'}`}
+        className={`w-full max-w-lg rounded-3xl border border-line bg-surface px-6 pb-6 pt-3 flex flex-col gap-3 touch-none ${dragging ? '' : 'transition-transform duration-(--duration-base) ease-(--ease-out-snappy)'}`}
         style={{ transform: dragY ? `translateY(${dragY}px)` : undefined }}
         onClick={e => e.stopPropagation()}
         onPointerDown={onPointerDown}

@@ -7,7 +7,7 @@ import { X, Bookmark, BookmarkCheck, ListOrdered, ChevronLeft, ChevronDown, Chec
 import type { Workout, Exercise } from '@/lib/types'
 import { findGif } from '@/lib/exerciseGifs'
 import ExerciseNotes from '@/components/ExerciseNotes'
-import { Button, IconButton, PageSpinner, ConfirmSheet, ErrorNote } from '@/components/ui'
+import { Button, IconButton, PageSpinner, ConfirmSheet, ErrorNote, useDialogFocus } from '@/components/ui'
 import { useToast } from '@/components/Toaster'
 import { api, getWorkout, errorMessage, formatSeconds, loadProgress, saveProgress, clearProgress, withViewTransition, type WorkoutProgress } from '@/lib/client'
 
@@ -256,7 +256,7 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
             const fill = i < index ? 1 : Math.min((progress.setsDone[i] ?? 0) / setCount(e), 1)
             return (
               <div key={i} className={`flex-1 h-1.5 rounded-full overflow-hidden ${i === index ? 'bg-accent/25' : 'bg-line'}`}>
-                <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${fill * 100}%` }} />
+                <div className="h-full bg-accent origin-left transition-transform duration-300" style={{ transform: `scaleX(${fill})` }} />
               </div>
             )
           })}
@@ -387,7 +387,7 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
               </p>
             </div>
             <div className="h-1.5 rounded-full bg-line overflow-hidden mb-3" aria-hidden>
-              <div className="h-full bg-accent transition-[width] duration-300 ease-linear" style={{ width: `${(restLeft / rest.total) * 100}%` }} />
+              <div className="h-full bg-accent origin-left transition-transform duration-300 ease-linear" style={{ transform: `scaleX(${restLeft / rest.total})` }} />
             </div>
             <div className="flex gap-2">
               <Button variant="secondary" className="flex-1" onClick={() => setRest(r => (r ? { ...r, endsAt: r.endsAt + 15_000, total: r.total + 15 } : r))}>
@@ -431,8 +431,7 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
       )}
 
       {finished && (
-        <div className="fixed inset-0 bg-black/75 flex items-end justify-center z-50 px-4 pb-safe">
-          <div role="dialog" aria-modal="true" aria-labelledby="done-title" className="rest-pop bg-surface border border-line rounded-3xl w-full max-w-lg p-6 flex flex-col gap-5">
+        <FinishDialog>
             <div>
               <p className="text-accent text-sm font-semibold">{workout.title}</p>
               <h2 id="done-title" className="font-display text-5xl font-extrabold uppercase leading-none text-fg mt-1">Workout done</h2>
@@ -451,10 +450,22 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
               </Button>
             )}
             <Button variant="secondary" onClick={() => router.push('/')}>Back to home</Button>
-          </div>
-        </div>
+        </FinishDialog>
       )}
     </main>
+  )
+}
+
+/** End-of-workout summary: modal, so focus stays inside until the user picks where to go. */
+function FinishDialog({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useDialogFocus(ref)
+  return (
+    <div className="fixed inset-0 bg-black/75 flex items-end justify-center z-50 px-4 pb-safe">
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby="done-title" className="rest-pop bg-surface border border-line rounded-3xl w-full max-w-lg p-6 flex flex-col gap-5">
+        {children}
+      </div>
+    </div>
   )
 }
 
