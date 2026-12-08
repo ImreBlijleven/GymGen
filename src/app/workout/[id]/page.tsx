@@ -3,23 +3,17 @@
 import { useEffect, useState, useCallback, useRef, use } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { X, Bookmark, BookmarkCheck, ListOrdered, ChevronLeft, ChevronDown, Check, Lightbulb, Dumbbell, Plus } from 'lucide-react'
+import { X, Bookmark, BookmarkCheck, ListOrdered, ChevronLeft, ChevronDown, Check, Lightbulb, Dumbbell, Plus, Timer, ArrowDownToLine, Shuffle } from 'lucide-react'
 import type { Workout, Exercise } from '@/lib/types'
 import { findGif } from '@/lib/exerciseGifs'
 import ExerciseNotes from '@/components/ExerciseNotes'
-import { Button, IconButton, PageSpinner, ConfirmSheet, ErrorNote, useDialogFocus } from '@/components/ui'
+import { Button, IconButton, PageSpinner, ConfirmSheet, ErrorNote, Spinner, useDialogFocus } from '@/components/ui'
 import { useToast } from '@/components/Toaster'
 import { api, getWorkout, errorMessage, formatSeconds, loadProgress, saveProgress, clearProgress, withViewTransition, type WorkoutProgress } from '@/lib/client'
 
 interface ExerciseEnriched {
   gifUrl: string | null
   gifLoading: boolean
-}
-
-interface Rest {
-  endsAt: number
-  total: number
-  upNext: string
 }
 
 const DEMO_PREF = 'gymgen:showDemo'
@@ -37,7 +31,7 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
   const [loadError, setLoadError] = useState<string | null>(null)
   const [progress, setProgress] = useState<WorkoutProgress | null>(null)
   const [exerciseData, setExerciseData] = useState<Record<string, ExerciseEnriched>>({})
-  const [rest, setRest] = useState<Rest | null>(null)
+  const [swapping, setSwapping] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const [showDemo, setShowDemo] = useState(false)
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle')
@@ -70,13 +64,19 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
     if (progress && !finished) saveProgress(id, progress)
   }, [id, progress, finished])
 
-  // Wake Lock
+  // Wake Lock: the browser drops it when you switch apps, so ask again on return
+  const hasWorkout = !!workout
   useEffect(() => {
-    if (!workout || !('wakeLock' in navigator)) return
+    if (!hasWorkout || !('wakeLock' in navigator)) return
     let lock: WakeLockSentinel | null = null
-    ;(navigator.wakeLock as WakeLock).request('screen').then(l => { lock = l }).catch(() => {})
-    return () => { lock?.release() }
-  }, [workout])
+    const acquire = () => {
+      if (document.visibilityState !== 'visible') return
+      ;(navigator.wakeLock as WakeLock).request('screen').then(l => { lock = l }).catch(() => {})
+    }
+    acquire()
+    document.addEventListener('visibilitychange', acquire)
+    return () => { document.removeEventListener('visibilitychange', acquire); lock?.release() }
+  }, [hasWorkout])
 
   const index = progress?.index ?? 0
   const currentName = workout?.plan.exercises[index]?.name
@@ -88,21 +88,32 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
       .then(gifUrl => setExerciseData(prev => ({ ...prev, [currentName]: { gifUrl, gifLoading: false } })))
   }, [currentName, showDemo, haveDemo])
 
-  // Rest timer runs on wall-clock time, so it stays right when the phone sleeps or the tab is backgrounded
+  // Rest timer: started by hand, never blocks the next set. It runs on wall-clock time and is stored
+  // with the progress, so it keeps counting while you are in another app and survives a reload.
+  const rest = progress?.rest ?? null
   const restLeft = rest ? Math.max(0, Math.ceil((rest.endsAt - now) / 1000)) : 0
   useEffect(() => {
     if (!rest) return
-    const t = setInterval(() => {
-      const t2 = Date.now()
-      setNow(t2)
-      if (t2 >= rest.endsAt) {
-        setRest(null)
-        setAnnounce(`Rest over. ${rest.upNext}`)
-        navigator.vibrate?.([200, 100, 200])
+    const tick = () => {
+      const t = Date.now()
+      setNow(t)
+      if (t >= rest.endsAt) {
+        setProgress(p => (p ? { ...p, rest: null } : p))
+        const late = Math.round((t - rest.endsAt) / 1000)
+        // Back from another app after the rest ended: say how long ago, instead of buzzing late
+        if (late > 5) toast.show(`Rest ended ${formatSeconds(late)} ago`)
+        else {
+          setAnnounce('Rest over')
+          toast.show('Rest over')
+          navigator.vibrate?.([200, 100, 200])
+        }
       }
-    }, 250)
-    return () => clearInterval(t)
-  }, [rest])
+    }
+    tick()
+    const t = setInterval(tick, 250)
+    document.addEventListener('visibilitychange', tick)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', tick) }
+  }, [rest, toast])
 
   async function saveWorkout() {
     if (!workout || saveStatus === 'saving') return
@@ -158,12 +169,9 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
     setProgress(p => (p ? { ...p, ...patch, updatedAt: Date.now() } : p))
   }
 
-  /** Moves to exercise i; `restAfter` starts the rest that belongs to the move, in the same update. */
-  function goTo(i: number, restAfter?: Rest) {
-    withViewTransition(() => {
-      setRest(restAfter ?? null)
-      update({ index: i })
-    })
+  /** Moves to exercise i. A running rest timer keeps going. */
+  function goTo(i: number) {
+    withViewTransition(() => update({ index: i }))
     window.scrollTo({ top: 0 })
     requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }))
   }
@@ -172,29 +180,91 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
     update({ setsDone: { ...progress!.setsDone, [index]: count } })
   }
 
-  function makeRest(seconds: number, upNext: string): Rest | undefined {
-    if (seconds <= 0) return undefined
-    setNow(Date.now())
-    return { endsAt: Date.now() + seconds * 1000, total: seconds, upNext }
+  const restSeconds = exercise.rest_seconds > 0 ? exercise.rest_seconds : 60
+
+  function startRest() {
+    const t = Date.now()
+    setNow(t)
+    update({ rest: { endsAt: t + restSeconds * 1000, total: restSeconds } })
+    setAnnounce(`Rest timer started, ${formatSeconds(restSeconds)}`)
+  }
+
+  function stopRest() {
+    update({ rest: null })
   }
 
   function completeSet() {
     const next = done + 1
     setDone(next)
     if (next < total) {
-      setRest(makeRest(exercise.rest_seconds, `Next: set ${next + 1} of ${total}`) ?? null)
-      setAnnounce(`Set ${next} done. Rest ${formatSeconds(exercise.rest_seconds)}.`)
+      setAnnounce(`Set ${next} done.`)
     } else if (!isLast) {
       const nextName = exercises[index + 1].name
-      goTo(index + 1, makeRest(exercise.rest_seconds, `Up next: ${nextName}`))
-      setAnnounce(`${exercise.name} done. Rest, then ${nextName}.`)
+      goTo(index + 1)
+      setAnnounce(`${exercise.name} done. Next: ${nextName}.`)
     } else {
       finish({ ...progress!.setsDone, [index]: next })
     }
   }
 
+  /** Replaces the exercise list here and on the server; on failure the old list comes back. */
+  async function saveExercises(updated: Exercise[], previous: Exercise[], setsDone?: { now: Record<number, number>; before: Record<number, number> }) {
+    setWorkout(w => (w ? { ...w, plan: { ...w.plan, exercises: updated } } : w))
+    if (setsDone) update({ setsDone: setsDone.now })
+    try {
+      await api(`/api/workouts/${id}/reorder`, { method: 'PATCH', json: { exercises: updated } })
+      return true
+    } catch (e) {
+      setWorkout(w => (w ? { ...w, plan: { ...w.plan, exercises: previous } } : w))
+      if (setsDone) update({ setsDone: setsDone.before })
+      toast.show(`Change not saved. ${errorMessage(e)}`, { tone: 'error' })
+      return false
+    }
+  }
+
+  /** Machine taken: this exercise moves to the end of the workout, with the sets already done. */
+  async function doLater() {
+    const before = progress!.setsDone
+    const last = exercises.length - 1
+    const now: Record<number, number> = {}
+    for (const [k, v] of Object.entries(before)) {
+      const i = Number(k)
+      now[i === index ? last : i > index ? i - 1 : i] = v
+    }
+    const moved = [...exercises.slice(0, index), ...exercises.slice(index + 1), exercise]
+    window.scrollTo({ top: 0 })
+    if (await saveExercises(moved, exercises, { now, before })) {
+      setAnnounce(`${exercise.name} moved to the end. Next: ${moved[index].name}.`)
+      toast.show(`${exercise.name} moved to the end`, {
+        action: { label: 'Undo', onClick: () => saveExercises(exercises, moved, { now: before, before: now }) },
+      })
+    }
+  }
+
+  /** Machine taken: ask for a similar exercise on other equipment. */
+  async function swapForSimilar() {
+    setSwapping(true)
+    try {
+      const { exercise: replacement } = await api<{ exercise: Exercise }>(`/api/workouts/${id}/swap`, {
+        method: 'POST',
+        json: { exercise_index: index, reason: 'equipment_busy' },
+      })
+      const previous = exercises
+      const updated = exercises.map((e, i) => (i === index ? replacement : e))
+      setWorkout(w => (w ? { ...w, plan: { ...w.plan, exercises: updated } } : w))
+      setAnnounce(`Swapped in ${replacement.name}`)
+      toast.show(`Swapped in ${replacement.name}`, {
+        action: { label: 'Undo', onClick: () => saveExercises(previous, updated) },
+      })
+    } catch (e) {
+      toast.show(`Couldn’t swap. ${errorMessage(e)}`, { tone: 'error' })
+    } finally {
+      setSwapping(false)
+    }
+  }
+
   function finish(setsDone: Record<number, number>) {
-    setRest(null)
+    update({ rest: null })
     const sets = Object.values(setsDone).reduce((a, b) => a + b, 0)
     const completedExercises = exercises.filter((e, i) => (setsDone[i] ?? 0) >= setCount(e)).length
     setFinished({ seconds: Math.round((Date.now() - progress!.startedAt) / 1000), sets, exercises: completedExercises })
@@ -277,6 +347,19 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
             <Stat label="Equipment" value={exercise.equipment} small />
           )}
         </dl>
+
+        {/* Machine or spot taken: do it later, or do something similar now */}
+        <div className="flex items-center gap-2 mb-5">
+          <p className="text-sm text-muted shrink-0">Machine taken?</p>
+          {!isLast && (
+            <Button variant="secondary" className="flex-1 text-sm px-3" onClick={doLater} disabled={swapping}>
+              <ArrowDownToLine size={16} aria-hidden />Do later
+            </Button>
+          )}
+          <Button variant="secondary" className="flex-1 text-sm px-3" onClick={swapForSimilar} disabled={swapping}>
+            {swapping ? <><Spinner size={16} label="Finding a similar exercise" />Swapping…</> : <><Shuffle size={16} aria-hidden />Swap</>}
+          </Button>
+        </div>
 
         {/* Set tracker: tap a plate to correct the count */}
         {!timed && (
@@ -375,47 +458,52 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
 
       {/* Sticky action bar, in thumb reach */}
       <div className="sticky bottom-0 px-4 pt-3 pb-safe border-t border-line bg-canvas/95 backdrop-blur-sm">
-        {rest ? (
-          <div className="rest-pop" key={rest.endsAt}>
-            <div className="flex items-end justify-between mb-2">
-              <div>
-                <p className="text-sm text-muted">Rest</p>
-                <p className="text-sm text-fg font-medium">{rest.upNext}</p>
-              </div>
-              <p className="font-display text-6xl font-extrabold leading-none text-accent tabular" aria-label={`${restLeft} seconds of rest left`}>
+        {rest && (
+          <div className="rest-pop mb-3 rounded-2xl bg-surface border border-line px-3 py-2" key={rest.endsAt - rest.total * 1000}>
+            <div className="flex items-center gap-3">
+              <Timer size={18} className="text-accent shrink-0" aria-hidden />
+              <p className="font-display text-3xl font-extrabold leading-none text-accent tabular" aria-label={`${restLeft} seconds of rest left`}>
                 {Math.floor(restLeft / 60)}:{String(restLeft % 60).padStart(2, '0')}
               </p>
+              <div className="flex-1 h-1.5 rounded-full bg-line overflow-hidden" aria-hidden>
+                <div className="h-full bg-accent origin-left transition-transform duration-300 ease-linear" style={{ transform: `scaleX(${restLeft / rest.total})` }} />
+              </div>
+              <button
+                type="button"
+                onClick={() => update({ rest: { endsAt: rest.endsAt + 15_000, total: rest.total + 15 } })}
+                className="min-h-12 sm:min-h-11 px-2 inline-flex items-center gap-1 text-sm font-semibold text-fg hover:text-accent"
+                aria-label="Add 15 seconds"
+              >
+                <Plus size={14} aria-hidden />15s
+              </button>
+              <IconButton label="Stop rest timer" onClick={stopRest} className="-mr-1"><X size={18} aria-hidden /></IconButton>
             </div>
-            <div className="h-1.5 rounded-full bg-line overflow-hidden mb-3" aria-hidden>
-              <div className="h-full bg-accent origin-left transition-transform duration-300 ease-linear" style={{ transform: `scaleX(${restLeft / rest.total})` }} />
-            </div>
-            <div className="flex gap-2">
-              <Button variant="secondary" className="flex-1" onClick={() => setRest(r => (r ? { ...r, endsAt: r.endsAt + 15_000, total: r.total + 15 } : r))}>
-                <Plus size={16} aria-hidden />15s
-              </Button>
-              <Button className="flex-[2]" onClick={() => setRest(null)}>Skip rest</Button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex gap-2">
-            {index > 0 && (
-              <Button variant="secondary" size="lg" className="w-14 px-0" aria-label="Previous exercise" title="Previous exercise" onClick={() => goTo(index - 1)}>
-                <ChevronLeft size={24} aria-hidden />
-              </Button>
-            )}
-            <Button
-              size="lg"
-              className="flex-1 font-display uppercase tracking-wider text-xl font-extrabold"
-              onClick={() => {
-                if (timed || done < total) completeSet()
-                else if (isLast) finish(progress.setsDone)
-                else goTo(index + 1)
-              }}
-            >
-              {primaryLabel}
-            </Button>
           </div>
         )}
+        <div className="flex gap-2">
+          {index > 0 && (
+            <Button variant="secondary" size="lg" className="w-14 px-0" aria-label="Previous exercise" title="Previous exercise" onClick={() => goTo(index - 1)}>
+              <ChevronLeft size={24} aria-hidden />
+            </Button>
+          )}
+          <Button
+            size="lg"
+            className="flex-1 font-display uppercase tracking-wider text-xl font-extrabold"
+            onClick={() => {
+              if (timed || done < total) completeSet()
+              else if (isLast) finish(progress.setsDone)
+              else goTo(index + 1)
+            }}
+          >
+            {primaryLabel}
+          </Button>
+          {!rest && (
+            <Button variant="secondary" size="lg" className="px-3 gap-1.5 tabular" onClick={startRest} aria-label={`Start rest timer, ${formatSeconds(restSeconds)}`} title="Start rest timer">
+              <Timer size={20} aria-hidden />
+              <span className="text-base">{Math.floor(restSeconds / 60)}:{String(restSeconds % 60).padStart(2, '0')}</span>
+            </Button>
+          )}
+        </div>
       </div>
 
       {confirmEnd && (

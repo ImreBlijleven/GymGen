@@ -85,6 +85,8 @@ export interface WorkoutProgress {
   setsDone: Record<number, number>
   startedAt: number
   updatedAt: number
+  /** Running rest timer, as wall-clock times, so it survives an app switch or the page being reloaded. */
+  rest?: { endsAt: number; total: number } | null
 }
 
 const key = (id: string) => `gymgen:progress:${id}`

@@ -11,7 +11,7 @@ export async function POST(
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { exercise_index } = await request.json()
+  const { exercise_index, reason } = await request.json()
   if (typeof exercise_index !== 'number') {
     return NextResponse.json({ error: 'exercise_index required' }, { status: 400 })
   }
@@ -31,7 +31,7 @@ export async function POST(
     .eq('id', user.id)
     .single()
 
-  const replacement = await generateSwapExercise(workout.plan, exercise_index, profile)
+  const replacement = await generateSwapExercise(workout.plan, exercise_index, profile, reason === 'equipment_busy' ? 'equipment_busy' : undefined)
 
   // Patch the plan in-place and persist
   const updatedExercises = [...workout.plan.exercises]
