@@ -72,7 +72,7 @@ export default function ChatPage() {
           rows={3}
           aria-describedby="chat-count"
           className="w-full bg-surface border border-line-strong rounded-xl px-4 py-3 text-fg placeholder:text-muted focus:border-accent resize-none transition-colors"
-          onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() } }}
+          onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (!e.nativeEvent.isComposing && !e.repeat) submit() } }}
         />
         <p id="chat-count" className="text-xs text-muted flex justify-between gap-2">
           {/* Shortcut hint only where a keyboard is likely (fine pointer) */}

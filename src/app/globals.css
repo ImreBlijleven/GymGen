@@ -36,6 +36,11 @@
   --on-accent: var(--black);
   --danger: var(--rose-400);
 
+  /* Motion: one rhythm for the whole app. Exits use the shorter duration. */
+  --ease-out-snappy: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-quick: 180ms; /* content swaps, exits */
+  --duration-base: 220ms; /* things that arrive: sheets, toasts, dialogs */
+
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
@@ -72,6 +77,28 @@ body {
 
 * {
   box-sizing: border-box;
+}
+
+/* Keyboard focus never lands under the sticky header or the sticky action bar */
+html {
+  scroll-padding-top: 6rem;
+  scroll-padding-bottom: calc(7rem + var(--safe-bottom));
+}
+
+/* In the base layer so utilities such as cursor-grab and touch-none still win */
+@layer base {
+  /* Tailwind 4 resets buttons to the default cursor; clickable things should look clickable */
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
+
+  /* No double-tap zoom wait on controls */
+  a, button, input, textarea, select, summary, label {
+    touch-action: manipulation;
+  }
 }
 
 h1, h2, h3 {
@@ -124,7 +151,7 @@ textarea:focus-visible {
 }
 
 .rest-pop {
-  animation: rest-pop 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: rest-pop var(--duration-base) var(--ease-out-snappy);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -141,8 +168,8 @@ textarea:focus-visible {
 /* Same-page view transitions (exercise and wizard step changes): quick cross-fade with a small lift */
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 180ms;
-  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-duration: var(--duration-quick);
+  animation-timing-function: var(--ease-out-snappy);
 }
 
 ::view-transition-new(root) {

@@ -32,8 +32,11 @@ export function Toaster({ children }: { children: ReactNode }) {
 
   const show = useCallback<ToastApi['show']>((message, opts = {}) => {
     if (timer.current) clearTimeout(timer.current)
-    setToast({ id: nextId.current++, message, tone: opts.tone ?? 'info', action: opts.action })
-    timer.current = setTimeout(() => setToast(null), opts.durationMs ?? (opts.action ? 8000 : 4000))
+    // Errors stay until dismissed: the user may still need to act on them
+    const tone = opts.tone ?? 'info'
+    const ms = opts.durationMs ?? (tone === 'error' ? null : opts.action ? 8000 : 4000)
+    setToast({ id: nextId.current++, message, tone, action: opts.action })
+    if (ms !== null) timer.current = setTimeout(() => setToast(null), ms)
   }, [])
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])

@@ -61,7 +61,7 @@ export default function ExerciseNotes({ workoutId, exerciseIndex, value, onSaved
           value={draft}
           onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save()
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (!e.nativeEvent.isComposing && !e.repeat) save() }
             if (e.key === 'Escape') { setDraft(value ?? ''); close() }
           }}
           maxLength={2000}
