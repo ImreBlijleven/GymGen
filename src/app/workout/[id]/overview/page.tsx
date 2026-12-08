@@ -25,7 +25,7 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import ExerciseNotes from '@/components/ExerciseNotes'
 import BackButton from '@/components/BackButton'
-import { Button, IconButton, PageSpinner, Spinner, ErrorNote } from '@/components/ui'
+import { Button, IconButton, Spinner, ErrorNote, Skel, useDelayed } from '@/components/ui'
 import { useToast } from '@/components/Toaster'
 import { api, getWorkout, errorMessage, formatSeconds } from '@/lib/client'
 
@@ -76,7 +76,7 @@ function SortableExercise({ id, index, exercise, editing, swapping, anyBusy, isC
           type="button"
           {...attributes}
           {...listeners}
-          className="shrink-0 w-11 h-11 inline-flex items-center justify-center rounded-xl text-muted hover:text-fg cursor-grab active:cursor-grabbing touch-none"
+          className="shrink-0 w-12 h-12 sm:w-11 sm:h-11 inline-flex items-center justify-center rounded-xl text-muted hover:text-fg cursor-grab active:cursor-grabbing touch-none"
           aria-label={`Move ${exercise.name}. Press space, then arrow keys.`}
         >
           <GripVertical size={18} aria-hidden />
@@ -153,11 +153,11 @@ function AddRow({ insertIndex, isOpen, isLoading, disabled, onOpen, onCancel, on
           className="flex-1 min-w-0 bg-transparent text-fg text-sm placeholder:text-muted py-2"
         />
         {isLoading ? (
-          <span className="w-11 h-11 inline-flex items-center justify-center"><Spinner size={18} label="Adding exercise" /></span>
+          <span className="w-12 h-12 sm:w-11 sm:h-11 inline-flex items-center justify-center"><Spinner size={18} label="Adding exercise" /></span>
         ) : (
           <>
-            <button type="submit" disabled={!desc.trim()} className="min-h-11 px-3 text-sm text-accent hover:text-accent-hover font-semibold disabled:opacity-40">Add</button>
-            <button type="button" onClick={onCancel} className="min-h-11 px-3 text-sm text-muted hover:text-fg">Cancel</button>
+            <button type="submit" disabled={!desc.trim()} className="min-h-12 sm:min-h-11 px-3 text-sm text-accent hover:text-accent-hover font-semibold disabled:opacity-40">Add</button>
+            <button type="button" onClick={onCancel} className="min-h-12 sm:min-h-11 px-3 text-sm text-muted hover:text-fg">Cancel</button>
           </>
         )}
       </form>
@@ -169,13 +169,38 @@ function AddRow({ insertIndex, isOpen, isLoading, disabled, onOpen, onCancel, on
       type="button"
       onClick={() => { setDesc(''); onOpen() }}
       disabled={disabled}
-      className="w-full min-h-11 flex items-center justify-center gap-2 text-muted hover:text-accent transition-colors group disabled:opacity-40"
+      className="w-full min-h-12 sm:min-h-11 flex items-center justify-center gap-2 text-muted hover:text-accent transition-colors group disabled:opacity-40"
       aria-label={`Add exercise at position ${insertIndex + 1}`}
     >
       <span className="h-px bg-line group-hover:bg-accent/40 transition-colors flex-1" />
       <Plus size={16} aria-hidden />
       <span className="h-px bg-line group-hover:bg-accent/40 transition-colors flex-1" />
     </button>
+  )
+}
+
+/** Same frame and row heights as the loaded overview; appears only if loading takes over 300ms. */
+function OverviewSkeleton() {
+  const show = useDelayed(true)
+  if (!show) return <main className="flex-1" aria-busy="true" />
+  return (
+    <main className="flex-1 flex flex-col max-w-lg mx-auto w-full px-4 pt-4" aria-busy="true" aria-label="Loading workout">
+      <Skel className="h-11 w-20 mb-2" />
+      <Skel className="h-9 w-64 mb-2" />
+      <Skel className="h-5 w-48 mb-5" />
+      <Skel className="h-5 w-28 mb-2" />
+      <div className="flex flex-col gap-2">
+        {[0, 1, 2, 3, 4].map(i => (
+          <div key={i} className="rounded-2xl pl-2 pr-1 py-2 flex items-center gap-1 border bg-surface border-line">
+            <span className="w-12 h-12 sm:w-11 sm:h-11 shrink-0" />
+            <div className="flex-1 py-1">
+              <Skel className="h-5 w-44" />
+              <Skel className="h-4 w-28 mt-1.5" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </main>
   )
 }
 
@@ -304,7 +329,7 @@ export default function WorkoutOverviewPage({ params }: { params: Promise<{ id: 
     )
   }
 
-  if (!workout) return <PageSpinner />
+  if (!workout) return <OverviewSkeleton />
 
   const equipmentNeeded = Array.from(
     new Set(exercises.map(e => e.equipment).filter((eq): eq is string => !!eq && eq.toLowerCase() !== 'bodyweight')),
@@ -357,7 +382,7 @@ export default function WorkoutOverviewPage({ params }: { params: Promise<{ id: 
             type="button"
             onClick={() => { setEditing(e => !e); setAdding(null); setNotesOpen(null) }}
             aria-pressed={editing}
-            className="-mr-2 min-h-11 px-3 inline-flex items-center gap-1.5 rounded-xl text-sm font-semibold text-accent hover:text-accent-hover"
+            className="-mr-2 min-h-12 sm:min-h-11 px-3 inline-flex items-center gap-1.5 rounded-xl text-sm font-semibold text-accent hover:text-accent-hover"
           >
             {editing ? <><Check size={16} aria-hidden />Done</> : <><Pencil size={16} aria-hidden />Edit plan</>}
           </button>

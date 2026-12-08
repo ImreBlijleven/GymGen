@@ -12,7 +12,7 @@ export default function BackButton({ href, onClick, label = 'Back' }: { href?: s
     <button
       type="button"
       onClick={() => (onClick ? onClick() : href ? router.push(href) : router.back())}
-      className="self-start -ml-3 mb-2 min-h-11 pl-1.5 pr-3 inline-flex items-center gap-0.5 rounded-xl text-muted hover:text-fg text-sm font-medium transition-colors"
+      className="self-start -ml-3 mb-2 min-h-12 sm:min-h-11 pl-1.5 pr-3 inline-flex items-center gap-0.5 rounded-xl text-muted hover:text-fg text-sm font-medium transition-colors"
     >
       <ChevronLeft size={20} aria-hidden />
       {label}

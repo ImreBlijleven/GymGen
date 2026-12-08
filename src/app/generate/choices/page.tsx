@@ -6,7 +6,7 @@ import { Dumbbell, House, Hotel, Trees, ChevronRight } from 'lucide-react'
 import BackButton from '@/components/BackButton'
 import { StepBar, QuestionBlock, OptionButton, OptionRow } from '@/components/Wizard'
 import { Button, ErrorNote, GeneratingScreen } from '@/components/ui'
-import { generateAndStore, errorMessage } from '@/lib/client'
+import { generateAndStore, errorMessage, withViewTransition } from '@/lib/client'
 import type { ChoicesInput, MuscleGroup, Location, Intensity } from '@/lib/types'
 
 const MUSCLE_GROUPS: MuscleGroup[] = ['chest', 'back', 'legs', 'shoulders', 'arms', 'core', 'full body', 'cardio']
@@ -46,7 +46,7 @@ export default function ChoicesPage() {
     const next = { ...choices, [key]: value }
     setChoices(next)
     if (step === 3) submit(next as ChoicesInput)
-    else setStep(step + 1)
+    else withViewTransition(() => setStep(step + 1))
   }
 
   function toggleMuscle(m: MuscleGroup) {
@@ -61,7 +61,7 @@ export default function ChoicesPage() {
 
   return (
     <main className="flex-1 flex flex-col max-w-lg mx-auto w-full px-4 pt-4 pb-safe">
-      <BackButton onClick={step > 0 ? () => { setError(null); setStep(step - 1) } : undefined} href="/" />
+      <BackButton onClick={step > 0 ? () => withViewTransition(() => { setError(null); setStep(step - 1) }) : undefined} href="/" />
       <StepBar step={step} total={4} />
 
       {error && <ErrorNote message={error} onRetry={() => submit(choices as ChoicesInput)} />}
@@ -104,7 +104,7 @@ export default function ChoicesPage() {
               </button>
             ))}
           </div>
-          <Button className="w-full mt-4" onClick={() => setStep(3)} disabled={muscles.length === 0}>
+          <Button className="w-full mt-4" onClick={() => withViewTransition(() => setStep(3))} disabled={muscles.length === 0}>
             {muscles.length === 0 ? 'Pick at least one' : `Next · ${muscles.length} selected`}
             {muscles.length > 0 && <ChevronRight size={18} aria-hidden />}
           </Button>

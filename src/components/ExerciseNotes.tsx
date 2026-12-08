@@ -1,5 +1,6 @@
 'use client'
 
+import { modKeyLabel } from '@/lib/client'
 import { useEffect, useRef, useState } from 'react'
 
 interface ExerciseNotesProps {
@@ -69,18 +70,20 @@ export default function ExerciseNotes({ workoutId, exerciseIndex, value, onSaved
           className="w-full bg-transparent text-fg text-sm leading-snug placeholder:text-muted resize-none"
         />
         <div className="flex items-center justify-end gap-1 mt-2 -mr-2 -mb-2">
-          {status === 'error' && <span role="alert" className="text-sm text-danger mr-auto">Couldn&apos;t save, try again</span>}
+          {status === 'error'
+            ? <span role="alert" className="text-sm text-danger mr-auto">Couldn&apos;t save, try again</span>
+            : <span className="hidden [@media(pointer:fine)]:inline text-xs text-muted mr-auto">{modKeyLabel()}+Enter saves · Esc cancels</span>}
           <button
             onClick={() => { setDraft(value ?? ''); setStatus('idle'); close() }}
             disabled={status === 'saving'}
-            className="min-h-11 px-3 text-sm text-muted hover:text-fg disabled:opacity-40"
+            className="min-h-12 sm:min-h-11 px-3 text-sm text-muted hover:text-fg disabled:opacity-40"
           >
             Cancel
           </button>
           <button
             onClick={save}
             disabled={status === 'saving'}
-            className="min-h-11 px-3 text-sm text-accent hover:text-accent-hover font-semibold disabled:opacity-40"
+            className="min-h-12 sm:min-h-11 px-3 text-sm text-accent hover:text-accent-hover font-semibold disabled:opacity-40"
           >
             {status === 'saving' ? 'Saving…' : 'Save'}
           </button>

@@ -1,10 +1,10 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import BackButton from '@/components/BackButton'
 import { Button, ErrorNote, GeneratingScreen } from '@/components/ui'
-import { generateAndStore, errorMessage } from '@/lib/client'
+import { generateAndStore, errorMessage, modKeyLabel } from '@/lib/client'
 
 const MAX_LENGTH = 500 // matches the server limit in /api/generate
 
@@ -20,6 +20,8 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const [mod, setMod] = useState('Ctrl')
+  useEffect(() => { queueMicrotask(() => setMod(modKeyLabel())) }, [])
 
   async function submit() {
     if (!message.trim()) return
@@ -72,10 +74,12 @@ export default function ChatPage() {
           className="w-full bg-surface border border-line-strong rounded-xl px-4 py-3 text-fg placeholder:text-muted focus:border-accent resize-none transition-colors"
           onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() } }}
         />
-        <p id="chat-count" className={`text-xs text-right tabular ${remaining < 50 ? 'text-accent' : 'text-muted'}`}>
-          {remaining} characters left
+        <p id="chat-count" className="text-xs text-muted flex justify-between gap-2">
+          {/* Shortcut hint only where a keyboard is likely (fine pointer) */}
+          <span className="hidden [@media(pointer:fine)]:inline"><kbd className="font-sans">{mod}</kbd> + <kbd className="font-sans">Enter</kbd> to generate</span>
+          <span className={`ml-auto tabular ${remaining < 50 ? 'text-accent' : ''}`}>{remaining} characters left</span>
         </p>
-        <Button type="submit" disabled={!message.trim()} className="w-full">Generate Workout</Button>
+        <Button type="submit" disabled={!message.trim()} className="w-full" aria-keyshortcuts="Control+Enter Meta+Enter" title={`${mod}+Enter`}>Generate Workout</Button>
       </form>
     </main>
   )

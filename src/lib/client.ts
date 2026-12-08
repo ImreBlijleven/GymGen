@@ -1,5 +1,6 @@
 // Client-side helpers: API calls with friendly errors, formatting, and workout progress.
 import type { Workout, WorkoutPlan, GenerationMode } from '@/lib/types'
+import { flushSync } from 'react-dom'
 
 const STATUS_MESSAGES: Record<number, string> = {
   401: 'Your session has expired. Sign in again.',
@@ -41,10 +42,27 @@ export async function getWorkout(id: string) {
   return workout
 }
 
+// One attempt per distinct request: a retry of the same request reuses the generated plan and
+// the idempotency key, so a store that timed out after succeeding never creates a second workout.
+const attempts = new Map<string, { key: string; plan?: WorkoutPlan }>()
+
 /** Generate a plan and store it as a workout; returns the new workout id. */
 export async function generateAndStore(body: Record<string, unknown>, source: GenerationMode) {
-  const { plan } = await api<{ plan: WorkoutPlan }>('/api/generate', { method: 'POST', json: body })
-  const { workout } = await api<{ workout: Workout }>('/api/workouts', { method: 'POST', json: { plan, source } })
+  const signature = JSON.stringify(body)
+  let attempt = attempts.get(signature)
+  if (!attempt) {
+    attempt = { key: crypto.randomUUID() }
+    attempts.set(signature, attempt)
+  }
+  if (!attempt.plan) {
+    attempt.plan = (await api<{ plan: WorkoutPlan }>('/api/generate', { method: 'POST', json: body })).plan
+  }
+  const { workout } = await api<{ workout: Workout }>('/api/workouts', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': attempt.key },
+    json: { plan: attempt.plan, source },
+  })
+  attempts.delete(signature)
   return workout.id
 }
 
@@ -103,4 +121,23 @@ export function latestProgress(): { id: string; progress: WorkoutProgress } | nu
   } catch {
     return null
   }
+}
+
+/** "⌘" on Apple devices, "Ctrl" elsewhere, for shortcut hints. */
+export function modKeyLabel() {
+  if (typeof navigator === 'undefined') return 'Ctrl'
+  return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl'
+}
+
+/**
+ * Runs a state change inside a view transition (a short cross-fade, see globals.css) where the
+ * browser supports it and the user hasn't asked for reduced motion; otherwise just runs it.
+ */
+export function withViewTransition(update: () => void) {
+  const doc = typeof document !== 'undefined' ? (document as Document & { startViewTransition?: (cb: () => void) => unknown }) : null
+  if (!doc?.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    update()
+    return
+  }
+  doc.startViewTransition(() => flushSync(update))
 }

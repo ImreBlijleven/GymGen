@@ -45,7 +45,7 @@ export function IconButton({ label, children, className = '', type = 'button', .
       type={type}
       aria-label={label}
       title={label}
-      className={`shrink-0 inline-flex items-center justify-center w-11 h-11 rounded-xl text-muted hover:text-fg hover:bg-surface-2 transition-colors disabled:opacity-40 ${className}`}
+      className={`shrink-0 inline-flex items-center justify-center w-12 h-12 sm:w-11 sm:h-11 rounded-xl text-muted hover:text-fg hover:bg-surface-2 transition-colors disabled:opacity-40 ${className}`}
       {...rest}
     >
       {children}
@@ -63,6 +63,22 @@ export function Spinner({ size = 32, label = 'Loading' }: { size?: number; label
       <span className="sr-only">{label}</span>
     </span>
   )
+}
+
+/** True only once `active` has lasted `ms`: fast loads never flash a placeholder. */
+export function useDelayed(active: boolean, ms = 300) {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (!active) return
+    const t = setTimeout(() => setShown(true), ms)
+    return () => { clearTimeout(t); setShown(false) }
+  }, [active, ms])
+  return active && shown
+}
+
+/** Skeleton block. Sized by the caller so it occupies exactly the space of the real content. */
+export function Skel({ className = '' }: { className?: string }) {
+  return <span aria-hidden className={`block rounded-md bg-surface-2 animate-pulse motion-reduce:animate-none ${className}`} />
 }
 
 export function PageSpinner() {
@@ -83,7 +99,7 @@ export function ErrorNote({ message, onRetry, retryLabel = 'Try again' }: { mess
         <button
           type="button"
           onClick={onRetry}
-          className="shrink-0 -my-2 -mr-1 min-h-11 px-3 inline-flex items-center gap-1.5 text-sm font-semibold text-accent hover:text-accent-hover"
+          className="shrink-0 -my-2 -mr-1 min-h-12 sm:min-h-11 px-3 inline-flex items-center gap-1.5 text-sm font-semibold text-accent hover:text-accent-hover"
         >
           <RotateCcw size={14} aria-hidden />
           {retryLabel}
@@ -133,12 +149,37 @@ export function ConfirmSheet({
   onCancel: () => void
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null)
+  const cancel = useRef(onCancel)
+  useEffect(() => { cancel.current = onCancel })
   useEffect(() => {
     cancelRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') cancel.current() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onCancel])
+  }, [])
+
+  // Swipe down to dismiss: the sheet follows the finger and closes on distance or a quick flick
+  const [dragY, setDragY] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const drag = useRef<{ y: number; t: number } | null>(null)
+  function onPointerDown(e: React.PointerEvent) {
+    if (e.pointerType === 'mouse' || (e.target as HTMLElement).closest('button')) return
+    drag.current = { y: e.clientY, t: performance.now() }
+    setDragging(true)
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  function onPointerMove(e: React.PointerEvent) {
+    if (drag.current) setDragY(Math.max(0, e.clientY - drag.current.y))
+  }
+  function onPointerUp(e: React.PointerEvent) {
+    if (!drag.current) return
+    const dy = e.clientY - drag.current.y
+    const velocity = dy / Math.max(1, performance.now() - drag.current.t)
+    drag.current = null
+    setDragging(false)
+    if (dy > 120 || velocity > 0.6) onCancel()
+    else setDragY(0)
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 px-4 pb-safe" onClick={onCancel}>
@@ -147,9 +188,15 @@ export function ConfirmSheet({
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby={body ? 'confirm-body' : undefined}
-        className="w-full max-w-lg rounded-3xl border border-line bg-surface p-6 flex flex-col gap-3"
+        className={`w-full max-w-lg rounded-3xl border border-line bg-surface px-6 pb-6 pt-3 flex flex-col gap-3 touch-none ${dragging ? '' : 'transition-transform duration-200 ease-out'}`}
+        style={{ transform: dragY ? `translateY(${dragY}px)` : undefined }}
         onClick={e => e.stopPropagation()}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => { drag.current = null; setDragging(false); setDragY(0) }}
       >
+        <span className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-line-strong" aria-hidden />
         <h2 id="confirm-title" className="font-display text-2xl font-extrabold uppercase tracking-wide text-fg">{title}</h2>
         {body && <p id="confirm-body" className="text-muted text-sm mb-2">{body}</p>}
         <Button variant={destructive ? 'danger' : 'primary'} onClick={onConfirm}>{confirmLabel}</Button>

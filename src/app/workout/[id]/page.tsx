@@ -9,7 +9,7 @@ import { findGif } from '@/lib/exerciseGifs'
 import ExerciseNotes from '@/components/ExerciseNotes'
 import { Button, IconButton, PageSpinner, ConfirmSheet, ErrorNote } from '@/components/ui'
 import { useToast } from '@/components/Toaster'
-import { api, getWorkout, errorMessage, formatSeconds, loadProgress, saveProgress, clearProgress, type WorkoutProgress } from '@/lib/client'
+import { api, getWorkout, errorMessage, formatSeconds, loadProgress, saveProgress, clearProgress, withViewTransition, type WorkoutProgress } from '@/lib/client'
 
 interface ExerciseEnriched {
   gifUrl: string | null
@@ -154,9 +154,12 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
     setProgress(p => (p ? { ...p, ...patch, updatedAt: Date.now() } : p))
   }
 
-  function goTo(i: number) {
-    setRest(null)
-    update({ index: i })
+  /** Moves to exercise i; `restAfter` starts the rest that belongs to the move, in the same update. */
+  function goTo(i: number, restAfter?: Rest) {
+    withViewTransition(() => {
+      setRest(restAfter ?? null)
+      update({ index: i })
+    })
     window.scrollTo({ top: 0 })
     requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }))
   }
@@ -165,22 +168,21 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
     update({ setsDone: { ...progress!.setsDone, [index]: count } })
   }
 
-  function startRest(seconds: number, upNext: string) {
-    if (seconds <= 0) return
+  function makeRest(seconds: number, upNext: string): Rest | undefined {
+    if (seconds <= 0) return undefined
     setNow(Date.now())
-    setRest({ endsAt: Date.now() + seconds * 1000, total: seconds, upNext })
+    return { endsAt: Date.now() + seconds * 1000, total: seconds, upNext }
   }
 
   function completeSet() {
     const next = done + 1
     setDone(next)
     if (next < total) {
-      startRest(exercise.rest_seconds, `Next: set ${next + 1} of ${total}`)
+      setRest(makeRest(exercise.rest_seconds, `Next: set ${next + 1} of ${total}`) ?? null)
       setAnnounce(`Set ${next} done. Rest ${formatSeconds(exercise.rest_seconds)}.`)
     } else if (!isLast) {
       const nextName = exercises[index + 1].name
-      goTo(index + 1)
-      startRest(exercise.rest_seconds, `Up next: ${nextName}`)
+      goTo(index + 1, makeRest(exercise.rest_seconds, `Up next: ${nextName}`))
       setAnnounce(`${exercise.name} done. Rest, then ${nextName}.`)
     } else {
       finish({ ...progress!.setsDone, [index]: next })

@@ -9,6 +9,7 @@ import { Button, PageSpinner, ErrorNote } from '@/components/ui'
 import { useToast } from '@/components/Toaster'
 import type { Profile, FitnessLevel, Gender } from '@/lib/types'
 import { EQUIPMENT_GROUPS } from '@/lib/exerciseDB'
+import { clearCache } from '@/lib/useCached'
 
 const INPUT = 'w-full bg-surface border border-line-strong rounded-xl px-4 py-3 text-fg placeholder:text-muted focus:border-accent transition-colors'
 
@@ -54,6 +55,7 @@ export default function ProfilePage() {
 
   async function signOut() {
     await createClient().auth.signOut()
+    clearCache()
     router.push('/')
   }
 

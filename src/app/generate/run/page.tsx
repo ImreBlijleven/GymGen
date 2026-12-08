@@ -6,7 +6,7 @@ import { Route, Mountain, CircleDashed, Gauge } from 'lucide-react'
 import BackButton from '@/components/BackButton'
 import { StepBar, QuestionBlock, OptionButton, OptionRow } from '@/components/Wizard'
 import { Button, ErrorNote, GeneratingScreen } from '@/components/ui'
-import { generateAndStore, errorMessage } from '@/lib/client'
+import { generateAndStore, errorMessage, withViewTransition } from '@/lib/client'
 import type { RunInput, RunType, RunTerrain } from '@/lib/types'
 
 const DURATIONS: RunInput['duration'][] = [20, 30, 45, 60, 90]
@@ -50,14 +50,14 @@ export default function RunPage() {
 
   function choose(patch: Partial<RunInput>) {
     setInput(i => ({ ...i, ...patch }))
-    setStep(s => s + 1)
+    withViewTransition(() => setStep(s => s + 1))
   }
 
   if (loading) return <GeneratingScreen title="Planning your run" />
 
   return (
     <main className="flex-1 flex flex-col max-w-lg mx-auto w-full px-4 pt-4 pb-safe">
-      <BackButton onClick={step > 0 ? () => { setError(null); setStep(step - 1) } : undefined} href="/" />
+      <BackButton onClick={step > 0 ? () => withViewTransition(() => { setError(null); setStep(step - 1) }) : undefined} href="/" />
       <StepBar step={step} total={4} />
 
       {error && <ErrorNote message={error} onRetry={() => submit(lastContext)} />}

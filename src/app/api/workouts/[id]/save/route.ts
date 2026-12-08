@@ -19,7 +19,7 @@ export async function POST(
       workout_id: id,
       name: name ?? 'Saved Workout',
       pinned: pinned ?? false,
-    })
+    }, { onConflict: 'user_id,workout_id' }) // saving twice updates the same entry instead of failing
     .select()
     .single()
 

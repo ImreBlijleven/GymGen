@@ -41,7 +41,7 @@ export default function Home() {
           href="/profile"
           aria-label="Profile"
           title="Profile"
-          className="w-11 h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-muted hover:text-fg hover:bg-surface"
+          className="w-12 h-12 sm:w-11 sm:h-11 -mr-2 inline-flex items-center justify-center rounded-xl text-muted hover:text-fg hover:bg-surface"
         >
           <UserRound size={22} aria-hidden />
         </Link>
