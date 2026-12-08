@@ -105,7 +105,11 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
   }, [rest])
 
   async function saveWorkout() {
-    if (!workout) return
+    if (!workout || saveStatus === 'saving') return
+    if (saveStatus === 'saved') {
+      toast.show('Already in your library')
+      return
+    }
     setSaveStatus('saving')
     try {
       await api(`/api/workouts/${id}/save`, { method: 'POST', json: { name: workout.title, pinned: false } })
@@ -220,7 +224,11 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
       <p className="sr-only" aria-live="assertive">{announce}</p>
 
       {/* Header */}
-      <header className="px-2 pt-2 pb-3 border-b border-line">
+      {/* Sticky, and kept clear of the iOS status-bar edge zone (which swallows taps near the top) */}
+      <header
+        className="sticky top-0 z-20 px-2 pb-3 border-b border-line bg-canvas/95 backdrop-blur-sm"
+        style={{ marginTop: 'calc(-1 * var(--safe-top))', paddingTop: 'calc(var(--safe-top) + 1.25rem)' }}
+      >
         <div className="flex items-center gap-1">
           <IconButton label="End workout" onClick={() => setConfirmEnd(true)}><X size={22} aria-hidden /></IconButton>
           <div className="flex-1 min-w-0 text-center">
@@ -233,8 +241,8 @@ export default function WorkoutPage({ params }: { params: Promise<{ id: string }
             label={saveStatus === 'saved' ? 'Saved to library' : 'Save to library'}
             aria-pressed={saveStatus === 'saved'}
             onClick={saveWorkout}
-            disabled={saveStatus !== 'idle'}
-            className={saveStatus === 'saved' ? 'text-accent disabled:opacity-100' : ''}
+            aria-busy={saveStatus === 'saving'}
+            className={saveStatus === 'saved' ? '!text-accent' : ''}
           >
             {saveStatus === 'saved' ? <BookmarkCheck size={22} aria-hidden /> : <Bookmark size={22} aria-hidden />}
           </IconButton>
