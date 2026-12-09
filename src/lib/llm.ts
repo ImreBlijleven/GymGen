@@ -233,8 +233,13 @@ export async function generateSwapExercise(
   plan: WorkoutPlan,
   exerciseIndex: number,
   profile: Partial<Profile> | null,
+  reason?: 'equipment_busy',
 ): Promise<Exercise> {
   const original = plan.exercises[exerciseIndex]
+  // When the machine is taken, the replacement must not need that same machine
+  const equipmentRule = reason === 'equipment_busy'
+    ? `- Does NOT use "${original.equipment ?? 'the same equipment'}": that machine/spot is taken right now. Use other equipment from the user's profile (or bodyweight) for the same movement pattern`
+    : `- Uses the same or compatible equipment as "${original.name}"`
   const systemPrompt = buildSystemPrompt(profile)
   const userPrompt = `Here is the current workout plan:
 ${JSON.stringify(plan, null, 2)}
@@ -243,7 +248,7 @@ The user wants to swap exercise #${exerciseIndex + 1}: "${original.name}".
 
 Generate ONE replacement exercise that:
 - Targets the same muscle group(s) and matches the same intensity/effort level
-- Uses the same or compatible equipment as "${original.name}"
+${equipmentRule}
 - Has similar volume (sets/reps) or duration
 - Is NOT any of the exercises already in the plan
 - Fits within the workout's overall structure
